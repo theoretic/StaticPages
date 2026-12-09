@@ -1439,7 +1439,34 @@ $sp->set('nonStaticDirs', "site\nvendor\n{$P->name}");
 publish($sp, $A);
 check('nothing is written below a listed dir', !is_file("$tmpRoot$Pdir/a/index.html"));
 check('...and the skip is logged', strpos(logText($tmp), 'listed in Non-static directories') !== false);
+//never saved (''): the default list, asked for the page's first level dir alone, not worked out
+//for every root dir on each render (0.13.1)
+$sp->set('nonStaticDirs', '');
+@unlink("$tmpRoot$Pdir/a/index.html");
+file_put_contents("$tmpRoot$Pdir/hand.txt", 'by hand');
+publish($sp, $A);
+$ndHand = is_file("$tmpRoot$Pdir/a/index.html");
+$ndAgree = array();
+@mkdir("$tmpRoot/sp-nd-code", 0777, true);
+file_put_contents("$tmpRoot/sp-nd-code/x.php", '<?php');
+foreach(new \DirectoryIterator($tmpRoot) as $ndEntry) {
+	if($ndEntry->isDot() || !$ndEntry->isDir()) continue;
+	$ndName = $ndEntry->getFilename();
+	$ndAgree[$ndName] = (int) $sp->wiper()->defaultProtects($ndName) . (int) in_array($ndName, $sp->wiper()->defaultNonStaticDirs(), true);
+}
+unlink("$tmpRoot$Pdir/hand.txt");
+publish($sp, $A);
+$ndCopy = is_file("$tmpRoot$Pdir/a/index.html");
+$ndAgree['(after) ' . $P->name] = (int) $sp->wiper()->defaultProtects($P->name) . (int) in_array($P->name, $sp->wiper()->defaultNonStaticDirs(), true);
+$ndDirs = array((int) $sp->protectedDir($tmpRoot), (int) $sp->protectedDir("$tmpRoot/"), (int) $sp->protectedDir("$tmpRoot/sp-nd-code/sub/"), (int) $sp->protectedDir("$tmpRoot$Pdir/a/"));
+rrmdir("$tmpRoot/sp-nd-code");
+//the state the checks below expect: no copy of A, no row for it
+$sp->index()->dropIndexRows(array(md5("$Pdir/a/index.html")));
+rrmdir("$tmpRoot$Pdir/a");
 $sp->set('nonStaticDirs', "site\nvendor");
+check('Non-static directories never saved: a page dir holding a hand-made file is protected by the default, nothing is written below it; once it holds copies alone the page is cached', !$ndHand && $ndCopy, json_encode(array($ndHand, $ndCopy)));
+check('...defaultProtects() answers for each root dir what defaultNonStaticDirs() lists', count($ndAgree) >= 3 && !count(array_filter($ndAgree, fn($v) => $v !== '00' && $v !== '11')) && $ndAgree['sp-nd-code'] === '11' && $ndAgree[$P->name] === '11' && $ndAgree['(after) ' . $P->name] === '00', json_encode($ndAgree));
+check('...protectedDir(), never saved: the site root is not protected, a dir below a protected first level dir is, a page dir holding copies alone is not', $ndDirs === array(0, 0, 1, 0), json_encode($ndDirs));
 $sp->set('noCacheCookies', 'currency');
 $_COOKIE['currency'] = 'eur';
 $wire->input->cookie->set('currency', 'eur');

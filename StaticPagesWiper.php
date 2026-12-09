@@ -578,9 +578,7 @@ class StaticPagesWiper extends Wire {
 			foreach( new \DirectoryIterator($root) as $fileInfo ){
 				if( $fileInfo->isDot() || !$fileInfo->isDir() ) continue;
 				$name = $fileInfo->getFilename();
-				if( $this->isStaticCopyDir($name, $pageDirs, $records) ) continue;
-				if( $byIndex && $this->isRecordedCopyDir($name, $records) ) continue;
-				$dirs[] = $name;
+				if( $this->defaultListed($name, $pageDirs, $records, $byIndex) ) $dirs[] = $name;
 			}
 		}
 		catch( \Throwable $e ){
@@ -588,6 +586,33 @@ class StaticPagesWiper extends Wire {
 		}
 		sort($dirs);
 		return $dirs;
+	}
+
+	public function defaultProtects($name){
+		//whether defaultNonStaticDirs() lists the root dir $name, worked out for that dir alone:
+		//cachePage() asks it for a page's first level dir while Non-static directories was never
+		//saved, without a walk of every other root dir. The same tests, the same answer
+		$name = (string) $name;
+		$root = $this->sp->rootPath();
+		if( $name === '' || strpbrk( $name, '/\\' ) !== false || $name === '.' || $name === '..' ) return false;
+		if( $root === '' || !is_dir($root) || !is_readable($root) ) return false;
+		if( !is_dir( $root . DIRECTORY_SEPARATOR . $name ) ) return false;
+		try {
+			$byIndex = $this->sp->staticBaseDir() === '' && $this->sp->index()->tablesKnownReady();
+			$records = $byIndex ? $this->manifestLineSet() : null;
+			return $this->defaultListed( $name, $this->rootPageDirs(), $records, $byIndex );
+		}
+		catch( \Throwable $e ){
+			return false;
+		}
+	}
+
+	protected function defaultListed($name, array $pageDirs, ?array $records, $byIndex){
+		//one existing root dir: in the default list unless it holds only static copies of a first
+		//level page, or is a dir the module recorded copies under
+		if( $this->isStaticCopyDir($name, $pageDirs, $records) ) return false;
+		if( $byIndex && $this->isRecordedCopyDir($name, $records) ) return false;
+		return true;
 	}
 
 	public function rootPageDirs(){

@@ -20,6 +20,11 @@ Fixes from an audit of 0.13.0. No setting, table or config key changes.
   `$config->sessionChallenge` off the block named no login cookie, so logged-in users got the
   guests' copies: core sets `<session name>_challenge` on every login all the same, and the
   condition is now there whatever that setting says.
+- **Every render walked the site root while *Non-static directories* was never saved.** The check
+  that keeps a copy out of a protected dir worked out the whole default list: every root dir,
+  every page dir down to its last copy, a page query. It now asks the default about the page's
+  first level dir alone (`StaticPagesWiper::defaultProtects()`), with the same answer; a dir
+  holding a hand-made file still gets no copy. A saved list is read as before.
 
 ## 0.13.0 (2026-11-24)
 

@@ -1032,9 +1032,10 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 		}
 
 		//a file in a dir listed in Non-static directories is never deleted by any wipe: it
-		//would be served stale for good. Only a saved list is asked, working out the default
-		//costs a walk of the site root. Not below a base directory [decided by user, Q34 B (a)]
-		if( $this->nonStaticDirs !== null && $this->staticBaseDir() === '' && $this->wiper()->isProtectedPath( rtrim($dir, '/\\'), $this->nonStaticDirsArray() ) ){
+		//would be served stale for good. Never saved, the default is asked for the page's first
+		//level dir alone, not worked out for every root dir on every render (protectedDir()).
+		//Not below a base directory [decided by user, Q34 B (a)]
+		if( $this->staticBaseDir() === '' && $this->protectedDir($dir) ){
 			$this->logSkip( $page, 'its dir is listed in Non-static directories, no wipe would ever delete the file' );
 			return;
 		}
@@ -1838,6 +1839,26 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 		$lines = preg_split( '/\R/', (string) $value );
 		$lines = array_map( 'trim', $lines );
 		return array_values( array_filter($lines, 'strlen') );
+	}
+
+	/** #pw-internal */
+	public function protectedDir($dir){
+		//whether $dir, a dir in the site root, is in Non-static directories as the wipes read it.
+		//A saved list is parsed; the default (never saved, '') lists root dir names only, so only
+		//the first level dir of $dir is asked about, StaticPagesWiper::defaultProtects()
+		$dir = rtrim( (string) $dir, '/\\' );
+		$value = $this->nonStaticDirs;
+		if( $value !== null && trim( (string) $value ) !== '' ) return $this->wiper()->isProtectedPath( $dir, $this->nonStaticDirsArray() );
+		$root = rtrim( $this->normalizePath( $this->rootPath() ), DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
+		$path = $this->normalizePath($dir);
+		//not below the site root as written: the whole default list, as before
+		$head = substr( $path, 0, strlen($root) );
+		if( DIRECTORY_SEPARATOR === '\\' ? strcasecmp($head, $root) !== 0 : $head !== $root )
+			return $path . DIRECTORY_SEPARATOR !== $root && $this->wiper()->isProtectedPath( $dir, $this->nonStaticDirsArray() );
+		$relative = substr( $path, strlen($root) );
+		if( $relative === '' ) return false;
+		$top = explode( DIRECTORY_SEPARATOR, $relative )[0];
+		return $this->wiper()->defaultProtects($top);
 	}
 
 	/** #pw-internal */
