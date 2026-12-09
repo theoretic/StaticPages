@@ -325,7 +325,11 @@ kept in the module's config for the next superuser admin page) and writes its st
 `expire()` takes the drain lock, deletes through every check a delete goes through, and takes the
 files tagged `*` along, as every drain does; it changes no generation stamp and queues nothing.
 Files due that it can not delete (a base directory without its marker) are tried again a minute
-later, not on every request. Uninstalling deletes `expire.next`.
+later, not on every request. A drain that finds the lock taken for longer than it waits (30
+seconds, a long scan) leaves its rows queued and notes a time a minute later in `expire.next`:
+the first request PHP handles after it drains them, a visitor's too. Uninstalling deletes
+`expire.next`. When `expire.next` or the generation stamp `gen` next to it cannot be written,
+the `static-pages` log says so, once per request.
 
 ## Upgrading
 

@@ -27,6 +27,14 @@ The medium findings of the 0.13.0 audit. No setting, table or config key changes
   `..` in the pattern, or `Site/**/*` on Windows walked them under another spelling, hashed the
   generation stamp and `expire.next`, and every check wiped every file. Paths are now compared
   with `.`, `..` and doubled separators resolved, letter case aside on Windows.
+- **Rows a busy drain left waited for the next save or admin request.** A drain finding the
+  lock taken after its 30 seconds left the queue as it was; only an admin request (orphans) or
+  the next save drained it, never a visitor's request, so files stayed stale on a site nobody
+  edits. Such a drain now notes a retry a minute later in `expire.next`, and the first request
+  past it drains the rows after its expiry sweep.
+- **The generation stamp and `expire.next` failed silently.** With the cache dir not writable,
+  the guard against a render publishing what it read before a save, and expiry, stopped working
+  without a word. Each such failure is now logged, once per file and request.
 
 ## 0.13.1 (2026-12-09)
 

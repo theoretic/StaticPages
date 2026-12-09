@@ -31,6 +31,12 @@ class StaticPagesQueue extends Wire {
 	protected $queuedMode = 0;
 	protected $drainRequested = false;
 
+	//the state files a write failed for in this request, path => true: logged once each
+	protected $stateFailed = array();
+
+	//test seam: seconds drain() waits for the lock, null for StaticPages::lockWait
+	public $lockWait = null;
+
 	public function __construct(StaticPages $sp) {
 		parent::__construct();
 		$this->sp = $sp;
@@ -63,8 +69,12 @@ class StaticPagesQueue extends Wire {
 		$database = $this->wire()->database;
 		$lock = $this->sp->index()->lockName('drain');
 
-		if( !$this->sp->index()->getLock($lock, StaticPages::lockWait) ){
-			$this->sp->logDrain('another drain held the lock, queue left for the next one');
+		if( !$this->sp->index()->getLock($lock, $this->lockWait === null ? StaticPages::lockWait : (int) $this->lockWait) ){
+			//the holder may have read the queue before these rows came: a visitor's request drains
+			//them once the retry time is past, as it deletes expired files, see shutdownExpire()
+			$retry = time() + StaticPages::expiryRetry;
+			$this->noteExpiry($retry);
+			$this->sp->logDrain("another drain held the lock, queue left for the next one, tried again after $retry");
 			return;
 		}
 
@@ -278,8 +288,16 @@ class StaticPagesQueue extends Wire {
 	}
 
 	public function bumpGen(){
-		if( $this->sp->trackedHashDir() === '' ) return;
-		@file_put_contents( $this->genPath(), uniqid('', true), LOCK_EX );
+		$ok = $this->sp->trackedHashDir() !== '' && @file_put_contents( $this->genPath(), uniqid('', true), LOCK_EX ) !== false;
+		if( !$ok ) $this->stateWriteFailed( $this->genPath(), 'a render that read the database before a save may publish what it read after the save' );
+		return $ok;
+	}
+
+	public function stateWriteFailed($path, $consequence){
+		//a state file of the cache dir could not be written: one log line per file and request
+		if( isset( $this->stateFailed[$path] ) ) return;
+		$this->stateFailed[$path] = true;
+		$this->sp->logDrain( "could not write $path: $consequence, until the dir is writable" );
 	}
 
 	public function genChanged(){
@@ -312,6 +330,9 @@ class StaticPagesQueue extends Wire {
 		try {
 			$this->finishResponse();
 			$this->sp->expire();
+			//rows a drain left when it found the lock taken, see drain(); after the sweep, which
+			//rewrites expire.next from the index, so that a lock still taken notes its retry again
+			if( $this->sp->index()->ensureTables() && $this->hasRows() ) $this->drain();
 		}
 		catch( \Throwable $e ){
 			$this->sp->logDrain( 'expiry failed: ' . $e->getMessage() );
@@ -352,10 +373,9 @@ class StaticPagesQueue extends Wire {
 
 	public function sweepExpiry($now){
 		//expire.next from the index: the earliest time left, or no file when none is left
-		if( $this->sp->trackedHashDir() === '' ) return;
 		$path = $this->expiryPath();
-		$fh = @fopen( $path, 'c+' );
-		if( !$fh ) return;
+		$fh = $this->sp->trackedHashDir() === '' ? false : @fopen( $path, 'c+' );
+		if( !$fh ) return $this->stateWriteFailed( $path, 'files with an expiry time, and rows a busy drain left, wait for a drain() or the next save' );
 		$next = null;
 		try {
 			@flock( $fh, LOCK_EX );
@@ -391,9 +411,8 @@ class StaticPagesQueue extends Wire {
 
 	public function noteExpiry($time){
 		//lowers expire.next to $time, creates it when there is none
-		if( $this->sp->trackedHashDir() === '' ) return;
-		$fh = @fopen( $this->expiryPath(), 'c+' );
-		if( !$fh ) return;
+		$fh = $this->sp->trackedHashDir() === '' ? false : @fopen( $this->expiryPath(), 'c+' );
+		if( !$fh ) return $this->stateWriteFailed( $this->expiryPath(), 'files with an expiry time, and rows a busy drain left, wait for a drain() or the next save' );
 		try {
 			@flock( $fh, LOCK_EX );
 			$current = (string) stream_get_contents($fh);

@@ -5405,6 +5405,53 @@ $sp->queue()->noteExpiry(time() + 60);
 $sp->queue()->forgetExpiry();
 check('uninstall: ___uninstall() calls forgetExpiry() after dropTables(), which deletes expire.next; a record rewrites a later, garbage or empty expire.next', strpos($exUninstall, 'dropTables()') !== false && strpos($exUninstall, 'forgetExpiry()') > strpos($exUninstall, 'dropTables()') && $exReadNext() === null && $exStale === array(true, true, true), json_encode($exStale));
 
+//a drain finding the lock taken notes a retry in expire.next; the first request past it, a
+//visitor's too, drains the rows after the expiry sweep (0.13.2)
+$lkDsn = 'mysql:dbname=' . $config->dbName . ';' . ($config->dbSocket ? 'unix_socket=' . $config->dbSocket : 'host=' . $config->dbHost . ';port=' . (int) ($config->dbPort ?: 3306));
+$lkPdo = new \PDO($lkDsn, $config->dbUser, $config->dbPass);
+$lkName = $sp->index()->lockName('drain');
+$lkHeld = (int) $lkPdo->query('SELECT GET_LOCK(' . $lkPdo->quote($lkName) . ', 0)')->fetchColumn() === 1;
+$sp->queue()->forgetExpiry();
+publish($sp, $A);
+$sp->queue()->forgetQueued();
+$sp->queue()->enqueue(StaticPages::modeTags, array("p:{$A->id}"));
+$lkLog = logText($tmp);
+$sp->queue()->lockWait = 0;
+$t0 = time();
+$sp->queue()->drain();
+$lkNext = $exReadNext();
+$lkBusy = array('held' => $lkHeld, 'rows' => (int) $exQueue()[0] > 0, 'file' => is_file($tmpRoot . $exA), 'next' => ctype_digit((string) $lkNext) && (int) $lkNext >= $t0 + StaticPages::expiryRetry && (int) $lkNext <= time() + StaticPages::expiryRetry, 'log' => strpos(substr(logText($tmp), strlen($lkLog)), 'another drain held the lock, queue left for the next one, tried again after') !== false);
+$lkPdo->query('SELECT RELEASE_LOCK(' . $lkPdo->quote($lkName) . ')');
+$lkPdo = null;
+file_put_contents($exNext, (string) (time() - 1));
+$sp->queue()->shutdownExpire();
+$sp->queue()->lockWait = null;
+$lkAfter = array('rows' => (int) $exQueue()[0], 'file' => is_file($tmpRoot . $exA), 'next' => $exReadNext());
+check('a drain that finds the lock taken keeps the rows and notes a retry in expire.next; the first request past it drains them after the sweep, and expire.next is gone again', $lkBusy === array('held' => true, 'rows' => true, 'file' => true, 'next' => true, 'log' => true) && $lkAfter === array('rows' => 0, 'file' => false, 'next' => null), json_encode(array($lkBusy, $lkAfter)));
+
+//a state file that cannot be written is logged, once per file and request (0.13.2)
+$sfGen = $sp->queue()->genPath();
+$sp->queue()->bumpGen();
+@chmod($sfGen, 0444);
+clearstatcache();
+if(!is_writable($sfGen)) {
+	$sfLog = logText($tmp);
+	$sfOk = array($sp->queue()->bumpGen(), $sp->queue()->bumpGen());
+	file_put_contents($exNext, (string) (time() + 7200));
+	@chmod($exNext, 0444);
+	clearstatcache();
+	$sp->queue()->noteExpiry(time() + 100);
+	$sp->queue()->noteExpiry(time() + 100);
+	$sfLines = substr(logText($tmp), strlen($sfLog));
+	@chmod($sfGen, 0644);
+	@chmod($exNext, 0644);
+	clearstatcache();
+	check('a generation stamp or expire.next that cannot be written: bumpGen() returns false, one log line for each file naming it and what goes wrong', $sfOk === array(false, false) && substr_count($sfLines, "could not write $sfGen: a render that read the database") === 1 && substr_count($sfLines, 'could not write ' . $sp->queue()->expiryPath() . ': files with an expiry time') === 1, $sfLines);
+	$sp->queue()->forgetExpiry();
+} else {
+	@chmod($sfGen, 0644);
+	echo "skip the state file write check: a read-only file is still writable here\n";
+}
 $exDrop(array($exA, $exB));
 $sp->expire();
 foreach($exDirs as $dir => $existed) if(!$existed) @rmdir($dir);
