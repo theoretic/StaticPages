@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.2 (unreleased)
+## 0.13.2 (2026-12-09)
 
 The medium findings of the 0.13.0 audit. No setting, table or config key changes.
 
