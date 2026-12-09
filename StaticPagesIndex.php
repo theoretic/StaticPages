@@ -1198,7 +1198,7 @@ class StaticPagesIndex extends Wire {
 		$query->closeCursor();
 	}
 
-	public function tablesFailed(\Throwable $e = null){
+	public function tablesFailed(?\Throwable $e = null){
 		//a query on the tables failed after all: the rest of the request makes do without them.
 		//A missing table also drops indexSchema, so the next request checks and creates again
 		$this->tablesReady = false;

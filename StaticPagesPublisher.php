@@ -218,7 +218,7 @@ class StaticPagesPublisher extends Wire {
 		return $code === false ? 200 : (int) $code;
 	}
 
-	public function cookieSkip(array $cookies = null){
+	public function cookieSkip(?array $cookies = null){
 		//the name of a request cookie listed in Never cache with these cookies, or ''. Output
 		//that depends on a cookie (a currency, a consent banner, a region) would be frozen
 		//into the file everybody gets. "*" matches any run of characters, "?" one
@@ -232,7 +232,7 @@ class StaticPagesPublisher extends Wire {
 		return '';
 	}
 
-	public function headerSkip(array $headers = null){
+	public function headerSkip(?array $headers = null){
 		//why the response is not one file for everybody, judged by the headers PHP is about
 		//to send, or ''. A cookie set for this visitor means output made for this visitor;
 		//ProcessWire's own session cookies are set on a first visit and say nothing about the
