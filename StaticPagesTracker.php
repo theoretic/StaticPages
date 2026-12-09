@@ -69,6 +69,10 @@ class StaticPagesTracker extends Wire {
 		$this->pruneHashFiles($patterns, $hashDir);
 
 		$changed = array();
+		//hash file => array(pattern, the hash it held), to put back when nothing could be queued
+		$written = array();
+		$unseeded = array();
+		$unstored = array();
 
 		foreach( $patterns as $pattern ){
 
@@ -80,15 +84,21 @@ class StaticPagesTracker extends Wire {
 			//damaged: seed it and wipe nothing. Every install would otherwise wipe once for no
 			//reason, and a broken hash file would wipe on every single admin request
 			if( $stored === null ){
-				$this->writeHashFile($hashFile, $pattern, $hash);
+				if( !$this->writeHashFile($hashFile, $pattern, $hash) ) $unseeded[] = $pattern;
 				continue;
 			}
 
 			if( $stored === $hash ) continue;
 
-			$this->writeHashFile($hashFile, $pattern, $hash);
+			if( $this->writeHashFile($hashFile, $pattern, $hash) ) $written[$hashFile] = array($pattern, $stored);
+			else $unstored[] = $pattern;
 			$changed[] = $pattern;
 		}
+
+		//a hash that can not be stored is said: unseeded, the line is never compared; unstored, every
+		//check finds it changed again and wipes everything
+		if( count($unseeded) ) $this->sp->logDrain( 'Tracked path: could not store the hash of ' . implode(', ', $unseeded) . " in $hashDir, a change of it goes unnoticed until the dir is writable" );
+		if( count($unstored) ) $this->sp->logDrain( 'Tracked path: could not store the new hash of ' . implode(', ', $unstored) . " in $hashDir, every check deletes every static file until the dir is writable" );
 
 		if( !count($changed) ) return;
 
@@ -97,8 +107,15 @@ class StaticPagesTracker extends Wire {
 
 		//every new hash is on disk before the wipe starts: should the wipe itself touch a
 		//tracked file, the next check compares against the new state and stops there instead
-		//of wiping again forever. A template or an asset feeds any number of pages: all of them
-		return $this->sp->queue()->enqueue(StaticPages::modeAll);
+		//of wiping again forever. A template or an asset feeds any number of pages: all of them.
+		//Nothing queued after all: the old hashes go back, so the next check sees the change again
+		try {
+			return $this->sp->queue()->enqueue(StaticPages::modeAll);
+		}
+		catch( \Throwable $e ){
+			foreach( $written as $hashFile => $old ) $this->writeHashFile( $hashFile, $old[0], $old[1] );
+			throw $e;
+		}
 	}
 
 	public function trackingIntervalPassed($hashDir, $stampName = 'check.stamp', $interval = StaticPages::trackingInterval){
@@ -236,7 +253,8 @@ class StaticPagesTracker extends Wire {
 		$segments = explode('/', $pattern);
 		array_pop($segments);
 
-		$recursive = false;
+		//a ** anywhere spans dirs, the last segment's (site/assets/js/**) as well
+		$recursive = strpos($pattern, '**') !== false;
 		foreach( $segments as $segment ){
 			if( strpbrk($segment, '*?') === false ) continue;
 			$recursive = true;
@@ -420,7 +438,12 @@ class StaticPagesTracker extends Wire {
 
 		$content = $hash . "\n" . $pattern . "\n" . date('Y-m-d H:i:s') . "\n";
 
-		return file_put_contents( $hashFile, $content, LOCK_EX ) !== false;
+		//a temporary file renamed over it: a process killed halfway leaves the old hash or the new
+		//one, never an empty file, which would read as nothing stored and seed without a wipe
+		$tmp = $hashFile . '.' . getmypid() . '.tmp';
+		$ok = @file_put_contents( $tmp, $content ) === strlen($content) && @rename( $tmp, $hashFile );
+		if( !$ok && file_exists($tmp) ) @unlink($tmp);
+		return $ok;
 	}
 
 	public function pruneHashFiles(array $patterns, $hashDir){
@@ -439,6 +462,11 @@ class StaticPagesTracker extends Wire {
 			//never recursing, never touching check.stamp or whatever a later version adds
 			if( $entry->isDir() ) continue;
 			$name = $entry->getFilename();
+			//the temporary file of a write killed halfway, once it is an hour old
+			if( preg_match( '/^[0-9a-f]{32}\.hash\.\d+\.tmp$/', $name ) ){
+				if( time() - (int) @filemtime( $entry->getPathname() ) > 3600 ) @unlink( $entry->getPathname() );
+				continue;
+			}
 			if( substr($name, -5) !== '.hash' ) continue;
 			if( isset($keep[$name]) ) continue;
 			@unlink( $entry->getPathname() );

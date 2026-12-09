@@ -2883,6 +2883,46 @@ $savedR = array($bytesOf($robots), $bytesOf($dotRobots) === $original, count($sp
 publish($sp, $R, array(), $txtBody);
 check('saving the page and drain() remove /robots.txt, /.robots.txt untouched; the next render writes it again', $savedR === array(null, true, 0) && $bytesOf($robots) === $txtBody, json_encode($savedR));
 
+//a tracked pattern ending in ** spans dirs, as ** anywhere else does (0.13.1)
+@mkdir("$tmpRoot/sp-trk/lib/deep", 0777, true);
+file_put_contents("$tmpRoot/sp-trk/a.js", 'a');
+file_put_contents("$tmpRoot/sp-trk/lib/deep/b.js", 'b');
+$kHash = function($pattern) use ($sp) { clearstatcache(); return $sp->tracker()->hashPattern($pattern); };
+$kH = array('**' => $kHash('sp-trk/**'), '**/*' => $kHash('sp-trk/**/*'), '*' => $kHash('sp-trk/*'));
+file_put_contents("$tmpRoot/sp-trk/lib/deep/b.js", 'b changed');
+$kH2 = array('**' => $kHash('sp-trk/**'), '**/*' => $kHash('sp-trk/**/*'), '*' => $kHash('sp-trk/*'));
+rrmdir("$tmpRoot/sp-trk");
+check('tracked pattern sp-trk/** hashes the files of every subdir as sp-trk/**/* does, and sees a change two dirs down; sp-trk/* the top level alone', $kH['**'] === $kH['**/*'] && $kH['*'] !== $kH['**'] && $kH2['**'] !== $kH['**'] && $kH2['**'] === $kH2['**/*'] && $kH2['*'] === $kH['*'], json_encode(array($kH, $kH2)));
+
+//a hash file is replaced whole, through a temporary file; a new hash that can not be stored is
+//logged, and the change still deletes everything (0.13.1)
+$kTracked = $sp->get('trackedPaths');
+@mkdir("$tmpRoot/sp-trk2", 0777, true);
+file_put_contents("$tmpRoot/sp-trk2/a.js", 'a');
+$sp->set('trackedPaths', 'sp-trk2/*');
+$kDir = $sp->trackedHashDir();
+$kFile = $kDir . md5('sp-trk2/*') . '.hash';
+@unlink($kFile);
+$sp->checkTrackedPaths(true);
+$kSeen = array('seeded' => $sp->tracker()->readHashFile($kFile) === $kHash('sp-trk2/*'), 'no tmp' => !count((array) glob($kDir . '*.tmp')));
+@chmod($kFile, 0444);
+clearstatcache();
+$kSeen['read-only'] = !$sp->tracker()->writeHashFile($kFile, 'sp-trk2/*', str_repeat('0', 32));
+file_put_contents("$tmpRoot/sp-trk2/a.js", 'a changed');
+$kMax = queueMaxId($sp);
+$sp->checkTrackedPaths(true);
+$kRows = queueRowsAfter($sp, $kMax);
+$kSeen['logged'] = strpos(logText($tmp), 'Tracked path: could not store the new hash of sp-trk2/*') !== false;
+$kSeen['queued'] = count(array_filter($kRows, fn($r) => (int) $r['mode'] === (int) StaticPages::modeAll)) === 1;
+$kSeen['no tmp after'] = !count((array) glob($kDir . '*.tmp'));
+@chmod($kFile, 0644);
+@unlink($kFile);
+rrmdir("$tmpRoot/sp-trk2");
+$sp->set('trackedPaths', $kTracked);
+$sp->drain();
+if(!$kSeen['read-only']) $kSeen = array('read-only' => 'a read-only file is replaced here, not checked');
+check('tracker: a hash file is written through a temporary file; a new hash that can not be stored is logged, the change queues modeAll all the same', !in_array(false, $kSeen, true), json_encode($kSeen));
+
 //a tracked pattern covering the web root (*.txt) counts neither the recorded copy /robots.txt nor
 //the backup /.robots.txt: a save deleting the copy and a render writing another leave its hash
 //alone; a hand-made .txt beside them still counts (N1.4)

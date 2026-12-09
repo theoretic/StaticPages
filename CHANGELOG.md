@@ -30,6 +30,15 @@ Fixes from an audit of 0.13.0. No setting, table or config key changes.
   files nothing had recorded; a time limit or a failed query there left those files out of the
   index for good. The config is now stored once the adoption is done, and a run that dies is
   started over by the next admin request.
+- **A tracked path ending in `**` (`site/assets/js/**`) was walked one level deep**: a change in
+  a subdir went unnoticed. It now spans every subdir, as `site/assets/js/**/*` does; a site with
+  such a line sees one change, one wipe, on the first check after the update.
+- **A tracked path's hash file could be lost or go unchecked.** The write's result was ignored:
+  a hash dir that could not be written made every check wipe everything, silently. It is now
+  logged (`Tracked path: could not store the new hash of ...`). The file is written through a
+  temporary file and renamed, so a process killed halfway no longer leaves an empty file, which
+  read as "nothing stored" and seeded the new state without a wipe. When nothing could be queued
+  after all, the old hashes go back and the next check sees the change again.
 
 ## 0.13.0 (2026-11-24)
 
