@@ -39,6 +39,12 @@ Fixes from an audit of 0.13.0. No setting, table or config key changes.
   temporary file and renamed, so a process killed halfway no longer leaves an empty file, which
   read as "nothing stored" and seeded the new state without a wipe. When nothing could be queued
   after all, the old hashes go back and the next check sees the change again.
+- **A find by name (`$pages->get("name=news")`) was taken for a specific find** and recorded
+  nothing but the page it found. Names repeat under other parents: a page created or renamed
+  elsewhere with that name entered the find, and the file stayed stale. Such a find is now
+  recorded as one without limits (`any`, or `*/n:name` with *Narrow finds* checked), unless the
+  same selector limits it to a template, parent or ancestor. `id=` and a `path=` that found its
+  page stay specific.
 
 ## 0.13.0 (2026-11-24)
 

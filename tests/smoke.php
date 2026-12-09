@@ -4549,8 +4549,10 @@ $nrOff = array(
 	array("template={$tpl->name}, sort=-title, limit=10", 1, array("t:{$tpl->id}")),
 	array("has_parent={$P->id}, title%=x", 1, array("tree:{$P->id}")),
 	array("id={$A->id}", 1, array()),
-	array("name=a", 1, array()),
+	array("name=a", 1, array('any')),
 	array("name=a", 0, array('any')),
+	array("path=$Pdir/a/", 1, array()),
+	array("parent={$P->id}, name=a", 1, array("par:{$P->id}")),
 	array('title=x', 1, array('any')),
 	array("!parent={$P->id}", 1, array('any')),
 	array('parent=/sp-smoke-no-such-page/', 0, array('any')),
@@ -4558,6 +4560,39 @@ $nrOff = array(
 );
 $bad = array_merge($nrDiff($nrOff, null), $nrDiff($nrOff, 0));
 check('narrowFinds absent or off: selectorTags() gives the scope alone, as 0.12.0 (par:, t:, tree:, nothing for a specific find, any)', !count($bad), json_encode($bad));
+
+//a find by name is no specific find: names repeat under other parents, and a page given that
+//name anywhere enters it. Recorded as any (off) or */n:name (on); a page created under another
+//parent with that name deletes the file (0.13.1)
+$nmName = 'sp-nm-' . getmypid();
+$nmFirst = $mk($P, $nmName, 'NM1');
+$sp->drain();
+$nmSeen = array();
+foreach(array(0, 1) as $nmNarrow) {
+	$sp->set('narrowFinds', $nmNarrow);
+	$nmRel = "$Pdir/index.html";
+	$sp->index()->dropIndexRows(array(md5($nmRel)));
+	@unlink("$tmpRoot$nmRel");
+	$sp->index()->collect(true);
+	$wire->pages->uncacheAll();
+	$nmP = $pages->get($P->id);
+	$wire->wire('page', $nmP);
+	$nmFound = $pages->find("name=$nmName");
+	$sp->queue()->startGen();
+	$sp->cachePage(new HookEvent(array('object' => $nmP, 'method' => 'render', 'return' => '<html><body>by name</body></html>')));
+	$sp->index()->collect(false);
+	$nmTags = tagsOf($sp, $nmRel);
+	$nmWritten = is_file("$tmpRoot$nmRel") && $nmFound->count() === 1;
+	$nmSecond = $mk($A, $nmName, 'NM2');
+	$sp->drain();
+	$nmSeen[$nmNarrow] = array('written' => $nmWritten, 'tag' => $nmNarrow ? in_array('*/n:name', $nmTags, true) : in_array('any', $nmTags, true), 'removed' => !is_file("$tmpRoot$nmRel"));
+	$pages->delete($nmSecond, true);
+	$sp->drain();
+}
+$sp->set('narrowFinds', 0);
+$sp->index()->dropIndexRows(array(md5("$Pdir/index.html")));
+@unlink("$tmpRoot$Pdir/index.html");
+check('a find by name (narrowFinds off and on): recorded as any or */n:name, and a page created elsewhere with that name deletes the file', $nmSeen === array_fill(0, 2, array('written' => true, 'tag' => true, 'removed' => true)), json_encode($nmSeen));
 
 $nrPageField = $nrPageTable = $nrRepeater = null;
 foreach($wire->fields as $f) {

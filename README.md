@@ -179,7 +179,9 @@ save of it.
 
 How a find is read:
 
-- A specific find (`id=1234`) records nothing, as unchecked.
+- A specific find (`id=1234`, or a `path=` that found its page) records nothing, as unchecked. A
+  find by `name=` is not specific: names repeat under other parents, and a page given that name
+  anywhere enters it.
 - The scope is the template, parent or ancestor the find is limited to, as unchecked. Else the
   templates carrying a field the find asks for a value (below). Else `*`.
 - The whats: `s` always; then every field and property of the selector, whatever the operator,

@@ -190,8 +190,8 @@ class StaticPagesIndex extends Wire {
 					continue 2;
 
 				case 'path':
-				case 'name':
-					//the same, unless there was no such page yet
+					//the same, unless there was no such page yet. Not name: names repeat under
+					//other parents, and a page given that name anywhere enters the find
 					if( $count ) $specific = true;
 					continue 2;
 
