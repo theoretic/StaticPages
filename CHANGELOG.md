@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.13.3 (unreleased)
+
+The low-risk findings of the 0.13.0 audit. No setting, table or config key changes.
+
+### Fixed
+- **A root dir linked to a *Non-static directory* was not protected.** The check compared paths
+  as written: `<root>/assets` linked to `site/assets` passed it. A dir is now also protected when
+  its real path is a listed dir or below one.
+- **A dir that could not be listed ended the pruning of empty dirs** with an exception; it is
+  now left, and the others are pruned.
+- **A manifest wipe that died between taking the manifest and deleting its copy left the copy**
+  (`StaticPages.manifest.<pid>.wipe`) and the files it names. The next manifest wipe takes such
+  a file along when it is older than an hour, and logs it.
+- `insideRoot()` resolves the static root once per request instead of once per file.
+
 ## 0.13.2 (2026-12-09)
 
 The medium findings of the 0.13.0 audit. No setting, table or config key changes.

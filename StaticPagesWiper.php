@@ -34,6 +34,10 @@ class StaticPagesWiper extends Wire {
 	//root dirs the last scanTargets() left alone although no list names them
 	protected $leftAlone = array();
 
+	//protectedReals() and insideRoot(), per request: realpath() of the listed dirs, of the root
+	protected $protectedRealMemo = array();
+	protected $rootRealMemo = array();
+
 	public function __construct(StaticPages $sp) {
 		parent::__construct();
 		$this->sp = $sp;
@@ -278,9 +282,31 @@ class StaticPagesWiper extends Wire {
 		@unlink($taken);
 		if( $lines === false ) $lines = array();
 
+		//one a wipe that died between the rename and the unlink left: its lines are still on
+		//disk. Taken when older than a wipe could be busy with it
+		foreach( $this->orphanWipeFiles($manifest) as $orphan ){
+			$more = @file( $orphan, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES );
+			if( $more === false || !@unlink($orphan) ) continue;
+			$lines = array_merge( $lines, $more );
+			$this->sp->logDrain( 'a manifest left by a wipe that did not finish was taken along: ' . basename($orphan) );
+		}
+
 		//no manifest line names anything but an HTML copy: non-HTML is never written without
 		//index tables
 		return $this->deleteStaticFiles( array_unique($lines), false, true );
+	}
+
+	public function orphanWipeFiles($manifest){
+		//<manifest>.<pid>.wipe files older than an hour: plain files, the name of the pattern only
+		$found = array();
+		$pattern = '/^' . preg_quote( basename($manifest), '/' ) . '\.\d+\.wipe$/';
+		foreach( (array) glob( $manifest . '.*.wipe' ) as $file ){
+			if( !is_string($file) || !preg_match( $pattern, basename($file) ) ) continue;
+			if( is_link($file) || !is_file($file) ) continue;
+			$mtime = @filemtime($file);
+			if( $mtime !== false && $mtime < time() - 3600 ) $found[] = $file;
+		}
+		return $found;
 	}
 
 	public function pruneDirs(array $dirs, $rootNorm){
@@ -308,7 +334,8 @@ class StaticPagesWiper extends Wire {
 		$deletedDirs = 0;
 		foreach( $list as $dir ){
 			if( !is_dir($dir) || is_link($dir) ) continue;
-			if( (new \FilesystemIterator($dir))->valid() ) continue;
+			//a dir that cannot be listed is left, the rest still pruned
+			if( $this->dirHasEntries($dir) !== false ) continue;
 			if( !$this->insideRoot($dir) ) continue;
 			if( @rmdir($dir) ) $deletedDirs++;
 		}
@@ -327,7 +354,7 @@ class StaticPagesWiper extends Wire {
 
 		for( $i = 0; $i < 100 && strlen($dir) > strlen($rootNorm); $i++ ){
 			if( !is_dir($dir) || is_link($dir) ) break;
-			if( (new \FilesystemIterator($dir))->valid() ) break;
+			if( $this->dirHasEntries($dir) !== false ) break;
 			if( !$this->insideRoot($dir) ) break;
 			if( !@rmdir($dir) ) break;
 			$deletedDirs++;
@@ -339,10 +366,23 @@ class StaticPagesWiper extends Wire {
 		return $deletedDirs;
 	}
 
+	public function dirHasEntries($dir){
+		//true or false, null when the dir cannot be listed
+		try {
+			return (new \FilesystemIterator($dir))->valid();
+		}
+		catch( \Throwable $e ){
+			return null;
+		}
+	}
+
 	public function insideRoot($path){
 		//realpath() resolves links, junctions and dots: whatever a path says, it has to end up
 		//strictly below the static root to be deleted
-		$rootReal = realpath( $this->sp->staticRoot() );
+		//the root's once per request and root: a root found missing is asked again
+		$root = $this->sp->staticRoot();
+		if( empty( $this->rootRealMemo[$root] ) ) $this->rootRealMemo[$root] = realpath($root);
+		$rootReal = $this->rootRealMemo[$root];
 		$real = realpath($path);
 		if( $rootReal === false || $real === false ) return false;
 		$prefix = rtrim( $rootReal, '/\\' ) . DIRECTORY_SEPARATOR;
@@ -733,19 +773,46 @@ class StaticPagesWiper extends Wire {
 		//filesystem is, and slashes either way in the list
 		$windows = DIRECTORY_SEPARATOR === '\\';
 		$dirPath = rtrim( $this->sp->normalizePath($dirPath), DIRECTORY_SEPARATOR );
+		$given = $dirPath;
 		$root = rtrim( $this->sp->normalizePath( $this->sp->rootPath() ), DIRECTORY_SEPARATOR );
+		$rootGiven = $root;
 		if( $windows ){
 			$dirPath = strtolower($dirPath);
 			$root = strtolower($root);
 		}
+		$listed = array();
 		foreach( $nonStaticDirs as $nonStaticDir ){
 			$nonStaticDir = trim( $this->sp->normalizePath( (string) $nonStaticDir ), DIRECTORY_SEPARATOR . " \t" );
 			if( $nonStaticDir === '' ) continue;
+			$listed[] = $nonStaticDir;
 			$sample = $root . DIRECTORY_SEPARATOR . ( $windows ? strtolower($nonStaticDir) : $nonStaticDir );
 			if( $dirPath === $sample ) return true;
 			if( strpos( $dirPath, $sample . DIRECTORY_SEPARATOR ) === 0 ) return true;
 		}
+
+		//and where it leads: a dir of the root linked to site/ (or into it) is site/ itself
+		$real = count($listed) ? realpath($given) : false;
+		if( $real === false ) return false;
+		$real = rtrim( $real, '/\\' );
+		foreach( $this->protectedReals( $rootGiven, $listed ) as $sample ){
+			$same = $windows ? strcasecmp( $real, $sample ) === 0 : $real === $sample;
+			$head = substr( $real, 0, strlen($sample) + 1 );
+			$below = $windows ? strcasecmp( $head, $sample . DIRECTORY_SEPARATOR ) === 0 : $head === $sample . DIRECTORY_SEPARATOR;
+			if( $same || $below ) return true;
+		}
 		return false;
+	}
+
+	protected function protectedReals($root, array $listed){
+		//the realpath() of each listed dir that exists, once per request and list
+		$key = md5( $root . "\n" . implode( "\n", $listed ) );
+		if( isset( $this->protectedRealMemo[$key] ) ) return $this->protectedRealMemo[$key];
+		$reals = array();
+		foreach( $listed as $dir ){
+			$real = realpath( $root . DIRECTORY_SEPARATOR . $dir );
+			if( $real !== false ) $reals[] = rtrim( $real, '/\\' );
+		}
+		return $this->protectedRealMemo[$key] = $reals;
 	}
 
 ////  the full disk scan

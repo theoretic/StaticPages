@@ -212,6 +212,21 @@ check('nonStaticDirs: slashes trimmed, blank separated words protected', in_arra
 check('isProtectedPath below a listed dir', $w->isProtectedPath("$tmpRoot/vendor/pkg", $dirs));
 check('isProtectedPath nested entry', $w->isProtectedPath("$tmpRoot/about/keep/x", $dirs) && !$w->isProtectedPath("$tmpRoot/about/other", $dirs));
 check('isProtectedPath leaves a sibling with the same prefix alone', !$w->isProtectedPath("$tmpRoot/sitemap", $dirs));
+//a root dir linked to a listed one is that dir: protected by where it leads (0.13.3)
+@mkdir("$tmpRoot/vendor/real", 0777, true);
+$lnk = "$tmpRoot/sp-lnk";
+if(!@symlink("$tmpRoot/vendor", $lnk) && DIRECTORY_SEPARATOR === chr(92)) @exec('cmd /c mklink /J ' . escapeshellarg(str_replace('/', chr(92), $lnk)) . ' ' . escapeshellarg(str_replace('/', chr(92), "$tmpRoot/vendor")) . ' >NUL 2>&1');
+clearstatcache();
+if(is_dir("$lnk/real")) {
+	check('isProtectedPath: a root dir linked to a listed dir is protected by where it leads, a plain dir is not', $w->isProtectedPath("$lnk/real", $dirs) && $w->isProtectedPath($lnk, $dirs) && !$w->isProtectedPath("$tmpRoot/sp-plain", $dirs));
+} else {
+	echo "skip the linked dir check: no link could be made here\n";
+}
+@rmdir($lnk) || @unlink($lnk);
+@rmdir("$tmpRoot/vendor/real");
+@rmdir("$tmpRoot/vendor");
+clearstatcache();
+check('dirHasEntries(): null for a dir that cannot be listed (pruneDirs() leaves it and goes on)', $w->dirHasEntries("$tmpRoot/sp-no-such-dir") === null);
 $sp->set('nonStaticDirs', "site\nvendor");
 
 check('staticRoot: the site root while no base directory is set', $sp->staticRoot() === $sp->rootPath(), $sp->staticRoot() . ' vs ' . $sp->rootPath());
@@ -2311,6 +2326,20 @@ putFiles($tmpRoot, array("$Pdir/a/index.xml", "$Pdir/a/index.html"));
 file_put_contents($manifest, "$Pdir/a/index.xml\n$Pdir/a/index.html\n");
 $sp->wiper()->wipeCachesManifest();
 check('manifest listing a/index.xml and a/index.html: wipeCachesManifest() removes the HTML file only', is_file("$tmpRoot$Pdir/a/index.xml") && !is_file("$tmpRoot$Pdir/a/index.html"), files($tmpRoot));
+//a <manifest>.<pid>.wipe left by a wipe that died: taken along once older than an hour (0.13.3)
+$owOld = "$manifest.99991.wipe";
+$owNew = "$manifest.99992.wipe";
+putFiles($tmpRoot, array("$Pdir/a/index.html", "$Pdir/b/index.html"));
+file_put_contents($owOld, "$Pdir/a/index.html\n");
+file_put_contents($owNew, "$Pdir/b/index.html\n");
+touch($owOld, time() - 7200);
+file_put_contents($manifest, '');
+$owLog = logText($tmp);
+$sp->wiper()->wipeCachesManifest();
+clearstatcache();
+check('wipeCachesManifest(): a .wipe manifest older than an hour is taken along and logged, a newer one is left', !is_file("$tmpRoot$Pdir/a/index.html") && !is_file($owOld) && is_file("$tmpRoot$Pdir/b/index.html") && is_file($owNew) && strpos(substr(logText($tmp), strlen($owLog)), basename($owOld)) !== false);
+@unlink($owNew);
+@unlink("$tmpRoot$Pdir/b/index.html");
 file_put_contents($manifest, "$Pdir/a/index.xml\n$Pdir/a/index.html\n");
 $sp->index()->importManifest();
 check('importManifest() records the HTML line only', tagsOf($sp, "$Pdir/a/index.html") === array('*') && !count(tagsOf($sp, "$Pdir/a/index.xml")) && !is_file($manifest));
