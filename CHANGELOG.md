@@ -13,6 +13,15 @@ The medium findings of the 0.13.0 audit. No setting, table or config key changes
   tags (`u:par:<id>`, `u:t:<id>`, `u:tree:<id>`, `u:any`), and a draft's save queues `u:` and its
   listing tags: the files of those finds go, every other file stays. Files recorded before the
   update carry no `u:` tag until their next render.
+- **A StaticPages block next to hand-written rules was never brought up to date.** With rules the
+  heuristic counts outside the block (*Keep them* chosen after the block was written, or rules
+  depending on the request method only that a Replace leaves), the state was `candidate` and
+  nothing was written, so a changed setting, or the line 0.13.1 adds, never reached the block.
+  The block is now rewritten between its markers, the hand-written lines left as they are; a
+  file without a block of ours still gets nothing until Replace.
+- **A write from a CLI run did not say that no check request was made.** The result, the log
+  line and the notice kept for a superuser now say so. A deploy script can set
+  `htaccess()->fetch` to have one made.
 
 ## 0.13.1 (2026-12-09)
 

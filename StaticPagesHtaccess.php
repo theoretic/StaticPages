@@ -148,7 +148,8 @@ class StaticPagesHtaccess extends Wire {
 
 	/**
 	 * Test seams of the writer: $fetch, a callable($url) giving the root URL's status code,
-	 * asked in place of a WireHttp request (and then under CLI too); $reread, a callable(array
+	 * asked in place of a WireHttp request (and then under CLI too: a deploy script that knows
+	 * the site's URL sets it before the check after its run, see the README); $reread, a callable(array
 	 * $status, string &$bytes) giving the status the writer judges after its write (it may change
 	 * the bytes read back, taken by reference)
 	 *
@@ -697,7 +698,8 @@ class StaticPagesHtaccess extends Wire {
 	 *   the stock "!-d" condition of section 17 commented out, shown with candidates), 'block'
 	 *   (the generated block), 'notes' (the generator's), 'eol', 'blockLines' (array(first,
 	 *   last) or null), 'pageNameLine', 'text' (the bytes a write would give the file: for
-	 *   absent, outdated and current; null otherwise)
+	 *   absent, outdated and current; null otherwise), 'blockOutdated' (candidate only: there is a
+	 *   block of ours, and it differs from the generated one)
 	 *
 	 */
 	public function classify($bytes) {
@@ -752,7 +754,10 @@ class StaticPagesHtaccess extends Wire {
 		if( count($result['candidates']) ){
 			$at = array();
 			foreach( $result['candidates'] as $group ) $at[] = $group['start'] === $group['end'] ? $group['start'] : $group['start'] . '-' . $group['end'];
-			return $this->state( $result, 'candidate', 'The .htaccess holds hand-written rules that look like StaticPages rules (lines ' . implode( ', ', $at ) . ').' );
+			//our own block next to them (a Replace left rules that depend on the request method
+			//only, Keep chosen after an earlier write) is still brought up to date, see planWrite()
+			$result['blockOutdated'] = $result['blockLines'] && !$this->blockIsCurrent( $lines, $result );
+			return $this->state( $result, 'candidate', 'The .htaccess holds hand-written rules that look like StaticPages rules (lines ' . implode( ', ', $at ) . ').' . ( $result['blockOutdated'] ? ' Its StaticPages block differs from the one the current settings generate.' : '' ) );
 		}
 
 		if( !$result['blockLines'] ){
@@ -1107,6 +1112,7 @@ class StaticPagesHtaccess extends Wire {
 			'blockLines' => null,
 			'pageNameLine' => null,
 			'text' => null,
+			'blockOutdated' => false,
 			);
 	}
 
@@ -1265,10 +1271,14 @@ class StaticPagesHtaccess extends Wire {
 		}
 
 		$what = array(
-			'write' => $status['state'] === 'outdated' ? 'the StaticPages block was rewritten' : 'the StaticPages block was added',
+			'write' => $status['state'] !== 'absent' ? 'the StaticPages block was rewritten' : 'the StaticPages block was added',
 			'replace' => count($result['prefixed']) . ' hand-written lines were commented out with the prefix "' . trim(self::replacedPrefix) . '"' . ( count($result['directoryIndex']) ? ', the stock DirectoryIndex line added after ' . count($result['directoryIndex']) . ' hand-written one' . ( count($result['directoryIndex']) > 1 ? 's' : '' ) : '' ) . ' and the StaticPages block written',
 			'remove' => 'the StaticPages block and the prefixes were taken out',
 			);
+		//a CLI run makes no check request of its own (the host it would ask may not be this
+		//server): said in the message, the log line and the notice kept for a superuser. A deploy
+		//script that knows the URL sets $fetch
+		if( $result['fetch'] === null ) $result['messages'][] = 'No check request was made (a CLI run): open the site once to make sure it still answers.';
 		$result['ok'] = true;
 		$result['done'] = 'written';
 		$result['message'] = ucfirst( $what[$mode] ) . '; the backup is ' . $result['backup'] . '.';
@@ -1320,11 +1330,17 @@ class StaticPagesHtaccess extends Wire {
 		$lines = $this->lines($bytes);
 		$edits = array();
 
-		if( $state === 'candidate' ){
-			if( !$replace ){
+		//hand-written rules without Replace: nothing, but for our own block next to them, rewritten
+		//between its markers with every other line left as it is
+		if( $state === 'candidate' && !$replace ){
+			if( empty($status['blockOutdated']) ){
 				$plan['refuse'] = 'Nothing was written: the .htaccess holds hand-written rules that look like StaticPages rules. Choose Replace or Keep for them first.';
 				return $plan;
 			}
+			$plan['messages'][] = 'The hand-written rules on lines ' . $this->spans($status) . ' were left as they are.';
+		}
+
+		if( $state === 'candidate' && $replace ){
 			$at = $status['blockLines'] ? $status['blockLines'][0] : $status['pageNameLine'];
 			$eol = $status['eol'];
 			$prefixed = array();
@@ -1417,7 +1433,7 @@ class StaticPagesHtaccess extends Wire {
 		//the site's own catch-all to ProcessWire (rule 19) written differently from stock is an S2
 		//candidate: without an active one left, every page URL would reach ProcessWire only as
 		//the 404 error document, so Replace is refused [decided by user, audit 1, A1.1]
-		if( $state === 'candidate' && !count( $this->catchAlls($text) ) ){
+		if( $state === 'candidate' && $replace && !count( $this->catchAlls($text) ) ){
 			$lost = array();
 			foreach( $plan['info']['prefixed'] as $n ){
 				$directive = $this->directive( $lines[$n]['text'] );
@@ -1498,6 +1514,8 @@ class StaticPagesHtaccess extends Wire {
 			return '';
 		}
 		if( $after['state'] === 'current' ) return '';
+		//the block rewritten next to hand-written rules, which stay candidates
+		if( $mode === 'write' && $after['state'] === 'candidate' && $this->blockIsCurrent( $lines, $after ) ) return '';
 		//on Replace, groups conditioned on the request method only stay candidates
 		if( $mode === 'replace' && $after['state'] === 'candidate' && $this->blockIsCurrent( $lines, $after ) ){
 			foreach( $after['candidates'] as $group ) if( $group['signatures'] !== array('S4') ) return 'hand-written rules are left on lines ' . $group['start'] . '-' . $group['end'];
@@ -1962,7 +1980,7 @@ class StaticPagesHtaccess extends Wire {
 			}
 			else $notices[] = array( 'message', sprintf( $this->_('StaticPages: the root .htaccess holds no hand-written rules to keep (state %s). Nothing was written.'), $state ) );
 		}
-		else if( $action === 'replace' || $state === 'absent' || $state === 'outdated' ){
+		else if( $action === 'replace' || $state === 'absent' || $state === 'outdated' || ( $state === 'candidate' && !empty($status['blockOutdated']) ) ){
 			$result = $this->write( $dryRun, $action === 'replace' );
 			$messages = trim( $result['message'] . ' ' . implode( ' ', $result['messages'] ) );
 			if( $result['done'] === 'written' ) $notices[] = array( 'message', 'StaticPages, root .htaccess: ' . $messages );

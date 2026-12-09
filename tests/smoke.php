@@ -1036,6 +1036,33 @@ htPut($htFile, $fixture);
 $listing = files($tmpRoot);
 $r = $h->write();
 check('htaccess write, candidate without Replace: refused, the file and the dir listing unchanged', !$r['ok'] && $r['done'] === 'refused' && $r['state'] === 'candidate' && strpos($r['message'], 'Replace or Keep') !== false && file_get_contents($htFile) === $fixture && files($tmpRoot) === $listing, $r['message']);
+$cbStatus = $h->status();
+check('htaccess candidate without a block of ours: blockOutdated false', $cbStatus['state'] === 'candidate' && $cbStatus['blockOutdated'] === false);
+
+//our block next to hand-written rules (Keep chosen after an earlier write, or what Replace left):
+//rewritten between its markers when the settings change it, every other line as it was (0.13.2)
+$ajaxLine = "  RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$\n";
+list($cbCurrent) = htHand($withBlock, StaticPagesHtaccess::markerBegin, $readme);
+$cbAt = strpos($cbCurrent, StaticPagesHtaccess::markerBegin);
+$cbAjax = strpos($cbCurrent, ltrim($ajaxLine), $cbAt);
+$cbLineStart = strrpos(substr($cbCurrent, 0, $cbAjax), "\n") + 1;
+$cbOld = substr($cbCurrent, 0, $cbLineStart) . substr($cbCurrent, strpos($cbCurrent, "\n", $cbAjax) + 1);
+htClean($tmpRoot);
+htPut($htFile, $cbOld);
+$cbBefore = $h->status();
+$r = $h->write();
+$cbAfter = $h->status();
+check('htaccess candidate with an outdated block of ours: blockOutdated, the write rewrites the block alone (the file is the fixture with the current block), the rules stay candidates, one backup, a message on the hand rules and on the missing check request', $cbBefore['state'] === 'candidate' && $cbBefore['blockOutdated'] === true && $r['done'] === 'written' && file_get_contents($htFile) === $cbCurrent && $cbAfter['state'] === 'candidate' && $cbAfter['blockOutdated'] === false && $h->keepHash($cbAfter) === $h->keepHash($cbBefore) && count(htBackups($tmpRoot)) === 1 && preg_match('/hand-written rules on lines .* were left as they are/', implode(' ', $r['messages'])) && strpos(implode(' ', $r['messages']), 'No check request was made') !== false, json_encode(array($cbBefore['state'], $cbBefore['blockOutdated'], $r['done'], $r['message'], $r['messages'])));
+$r = $h->write();
+check('htaccess candidate with a current block of ours: a write is refused as before, nothing written', $r['done'] === 'refused' && file_get_contents($htFile) === $cbCurrent && count(htBackups($tmpRoot)) === 1, $r['message']);
+htClean($tmpRoot);
+htPut($htFile, $cbOld);
+$h->fetch = fn($url) => 200;
+$r = $h->write();
+$h->fetch = null;
+check('htaccess write with a check request made: no word about a missing one', $r['done'] === 'written' && $r['fetch'] === 200 && strpos(implode(' ', $r['messages']), 'No check request') === false, json_encode($r['messages']));
+htClean($tmpRoot);
+htPut($htFile, $fixture);
 $status = $h->status();
 $want = htExpected($h, $status, $handLines);
 $r = $h->write(false, true);
@@ -3156,7 +3183,8 @@ check('...with a route to another page path it does not, and the warning shows t
 $suggested = $h->classify(htInsert($stock, '# PW-PAGENAME', explode("\n", $h->rootRouteLines('robots.txt', $rPath))));
 check('...the lines it shows are read back as a root file route, no candidate', htSummary($suggested) === 'absent ' && count($suggested['routes']) === 1 && $suggested['routes'][0]['name'] === 'robots.txt', htSummary($suggested));
 
-//[decided by user, Q18 (a)] the block present and current counts in state candidate too; the
+//[decided by user, Q18 (a)] the block present and current counts in state candidate too, and
+//an outdated one is brought up to date by the save (0.13.2); the
 //block the saved settings generate, holding the route (the generator asked, no stub)
 $h->blockRoute = null;
 preg_match('/# BEGIN StaticPages.*?# END StaticPages/s', $withBlock, $oldBlock);
@@ -3165,11 +3193,11 @@ $q18 = htInsert(str_replace($oldBlock[0], $listedBlock, $withBlock), '# BEGIN St
 htPut($htFile, str_replace('# The home page, from its copy.', '# The home page, from its copY.', $q18));
 $rootReset($original);
 $rootSave($listed);
-$q18Outdated = array($h->status()['state'], $bytesOf($robots) === $original && $bytesOf($dotRobots) === null);
+$q18Outdated = array($h->status()['state'], $bytesOf($robots) === null && $bytesOf($dotRobots) === $original, file_get_contents($htFile) === $q18);
 htPut($htFile, $q18);
 $st = $h->status();
 $rootSave($listed);
-check('Q18 (a): state candidate with the block present and current: the save takes /robots.txt over; with a byte of the block changed it does not', $st['state'] === 'candidate' && $st['blockLines'] !== null && $bytesOf($robots) === null && $bytesOf($dotRobots) === $original && $q18Outdated === array('candidate', true), json_encode(array(htSummary($st), $q18Outdated)));
+check('Q18 (a): state candidate with the block present and current: the save takes /robots.txt over; with a byte of the block changed the save rewrites the block first and takes it over too (0.13.2)', $st['state'] === 'candidate' && $st['blockLines'] !== null && $bytesOf($robots) === null && $bytesOf($dotRobots) === $original && $q18Outdated === array('candidate', true, true), json_encode(array(htSummary($st), $q18Outdated)));
 
 //the real block condition (step 06): a save adding the line to a current block rewrites the
 //block first and takes the file over in the same save

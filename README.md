@@ -1021,8 +1021,9 @@ written. When the module finds such rules it writes nothing, and a superuser get
 naming the lines and the settings page.
 The settings form shows them with their line numbers, and *Hand-written rules found* offers:
 
-- *Keep them*: nothing is written, and there is no warning about these rules again until they
-  change. The form keeps showing the block the module would write, as a reference for rules a
+- *Keep them*: nothing is written for them, and there is no warning about these rules again
+  until they change. A StaticPages block already in the file is still rewritten when the settings
+  change it, between its markers only (0.13.2). The form keeps showing the block the module would write, as a reference for rules a
   later version adds.
 - *Replace them with the StaticPages block*: after a backup, every hand-written line of those rules
   is commented out with the prefix `# StaticPages-replaced: `, and the block is written. Nothing
@@ -1049,8 +1050,16 @@ Before every write the file is copied to `.htaccess.sp-<YmdHis>.bak` next to it.
 backups are kept; ProcessWire's `.htaccess` denies every file name that starts with a dot. The new
 text is written to a temporary file and renamed over the old one, then read back. When the write
 happens in a web request, one request for the site's home page follows; a 5xx answer puts the
-backup back. A file
-that no longer parses is caught by that request, but a rule that answers wrongly is not.
+backup back. A file that no longer parses is caught by that request, but a rule that answers
+wrongly is not. A CLI run makes no such request, since the host it would ask may not be this
+server: its log line and the notice kept for a superuser say so (`No check request was made`).
+A deploy script that knows the URL to ask can set one before the check:
+
+```php
+$modules->get('StaticPages')->htaccess()->fetch = function($url) {
+	return (new WireHttp())->status('https://example.com/');
+};
+```
 
 ### Web roots under git, deploy scripts
 
