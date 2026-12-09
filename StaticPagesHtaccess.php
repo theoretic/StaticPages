@@ -219,9 +219,16 @@ class StaticPagesHtaccess extends Wire {
 		$serve = array(
 			array( '%{REQUEST_METHOD}', '^(GET|HEAD)$' ),
 			array( '%{QUERY_STRING}', '^$' ),
+			//an ajax request gets the fragment a template renders for it, never the page's copy:
+			//core's $config->ajax test, word for word
+			array( '%{HTTP:X-Requested-With}', '!^XMLHttpRequest$' ),
 			);
-		$cookies = $this->loginCookies($notes);
-		if( count($cookies) ) $serve[] = array( '%{HTTP_COOKIE}', '!(^|;\s*)(' . implode( '|', array_map( array($this, 'escape'), $cookies ) ) . ')=' );
+		//the login cookie, and every cookie of "Never cache with these cookies": a request
+		//carrying one is rendered by ProcessWire, which would not have cached it either
+		$cookies = array_map( array($this, 'escape'), $this->loginCookies($notes) );
+		foreach( $this->noCacheCookies() as $pattern ) $cookies[] = $this->cookiePattern($pattern);
+		$cookies = array_values( array_unique($cookies) );
+		if( count($cookies) ) $serve[] = array( '%{HTTP_COOKIE}', '!(^|;\s*)(' . implode( '|', $cookies ) . ')=' );
 
 		//"Cache only these hosts": a copy answers a listed Host only, any other goes to ProcessWire
 		//[decided by user, Q21 (a)]; a list without a plain host name: no copy answers at all
@@ -536,8 +543,10 @@ class StaticPagesHtaccess extends Wire {
 	 * The names of the cookies ProcessWire sets on login, or none
 	 *
 	 * The challenge cookie exists only while a user is logged in (Session::getCookieNames()).
-	 * Both the plain and the secure name: which one is sent depends on the request, the block
-	 * may not. Used only when $config->sessionChallenge is on and both names are plain; the
+	 * Core sets it on every login, with $config->sessionChallenge off as well (as a login
+	 * indicator, Session::hasLoginCookie()); a core that does not never sends it, and the
+	 * condition then refuses nothing. Both the plain and the secure name: which one is sent
+	 * depends on the request, the block may not. Used only when both names are plain; the
 	 * plain session cookie itself is set for guests too and says nothing.
 	 *
 	 * @param array $notes Gets a line when the names are left out
@@ -546,11 +555,6 @@ class StaticPagesHtaccess extends Wire {
 	 */
 	public function loginCookies(array &$notes = array()) {
 		$config = $this->wire()->config;
-
-		if( !$config->sessionChallenge ){
-			$notes[] = 'Login sessions have no challenge cookie ($config->sessionChallenge): copies are served to logged in users too.';
-			return array();
-		}
 
 		$name = (string) $config->sessionName;
 		$secure = (string) $config->sessionNameSecure;
@@ -562,6 +566,65 @@ class StaticPagesHtaccess extends Wire {
 		}
 
 		return array_values( array_unique( array( $name . Session::challengeSuffix, $secure . Session::challengeSuffix ) ) );
+	}
+
+	/**
+	 * The lines of "Never cache with these cookies", as StaticPagesPublisher::cookieSkip() reads them
+	 *
+	 * #pw-internal
+	 *
+	 * @return array
+	 *
+	 */
+	public function noCacheCookies() {
+		$value = $this->settings === null ? $this->sp->configValue('noCacheCookies', '') : ( isset($this->settings['noCacheCookies']) ? $this->settings['noCacheCookies'] : '' );
+		return $this->sp->linesToArray($value);
+	}
+
+	/**
+	 * A line of "Never cache with these cookies" as a regex over a cookie name a browser sends
+	 *
+	 * cookieSkip() matches the line with fnmatch() against the name PHP hands it, where '.' and
+	 * ' ' arrive as '_'. The regex matches at least every name fnmatch() does, never fewer: a
+	 * request it misses would get a copy ProcessWire would not have written for it. '*' is any
+	 * run of characters, '?', a [...] class and an escaped character are one character, '_' is
+	 * '_' or '.', any other character but a letter, a digit, '.' or '-' is one character as well:
+	 * nothing the condition could not carry as written reaches it.
+	 *
+	 * #pw-internal
+	 *
+	 * @param string $pattern
+	 * @return string
+	 *
+	 */
+	public function cookiePattern($pattern) {
+		$pattern = (string) $pattern;
+		$one = '[^=;]';
+		$out = '';
+		$len = strlen($pattern);
+		for( $i = 0; $i < $len; $i++ ){
+			$char = $pattern[$i];
+			if( $char === '*' ){
+				$out .= $one . '*';
+				continue;
+			}
+			if( $char === '[' && ( $end = strpos( $pattern, ']', $i + 2 ) ) !== false ){
+				$out .= $one;
+				$i = $end;
+				continue;
+			}
+			if( $char === '\\' && $i + 1 < $len ){
+				$out .= $one;
+				$i++;
+				continue;
+			}
+			if( $char === '_' ){
+				$out .= '[_.]';
+				continue;
+			}
+			$out .= preg_match( '/^[A-Za-z0-9.-]$/', $char ) ? $this->escape($char) : $one;
+		}
+		return $out;
 	}
 
 ////  the reader: the file in, a state out, nothing written

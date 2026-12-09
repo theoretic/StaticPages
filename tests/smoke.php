@@ -388,15 +388,67 @@ check('htaccess block with sessionChallenge on names <sessionName>_challenge', s
 sessionConfig('sp-site', 'spsecure', true);
 $named = $h->apacheBlock();
 check('htaccess block names a configured secure session name, escaped', strpos($named, 'sp\\-site_challenge') !== false && strpos($named, 'spsecure_challenge') !== false && strpos($named, 'wire') === false, $named);
+//core sets the challenge cookie on every login, with sessionChallenge off as a login indicator
+//(Session::hasLoginCookie()): the condition stays
 sessionConfig('wire', '', false);
+$notes = array();
+check('htaccess block with sessionChallenge off still names <sessionName>_challenge, core sets it on every login', $h->apacheBlock() === $block && $h->loginCookies($notes) === array('wire_challenge', 'wires_challenge') && !count($notes), $h->apacheBlock());
+sessionConfig('wi.re', '', true);
 $noCookieBlock = $h->apacheBlock();
 $notes = array();
-check('htaccess block with sessionChallenge off names no cookie', strpos($noCookieBlock, '_challenge') === false && strpos($noCookieBlock, 'HTTP_COOKIE') === false && $h->loginCookies($notes) === array() && count($notes) === 1, $noCookieBlock);
-sessionConfig('wi.re', '', true);
-$notes = array();
-check('htaccess block with a session name holding a character outside [A-Za-z0-9_-] names no cookie', $h->apacheBlock() === $noCookieBlock && $h->loginCookies($notes) === array() && count($notes) === 1);
+check('htaccess block with a session name holding a character outside [A-Za-z0-9_-] names no cookie', strpos($noCookieBlock, '_challenge') === false && strpos($noCookieBlock, 'HTTP_COOKIE') === false && $h->loginCookies($notes) === array() && count($notes) === 1, $noCookieBlock);
 sessionConfig('wire', 'wi.res', true);
 check('...the same for the secure session name: both names or none', $h->apacheBlock() === $noCookieBlock);
+sessionConfig('wire', '', true);
+
+//every rule serving a copy refuses an ajax request, as cachePage() does ($config->ajax) (0.13.1)
+$ajaxCond = array('%{HTTP:X-Requested-With}', '!^XMLHttpRequest$');
+$copyRules = array_values(array_filter($h->rules()['rules'], fn($r) => in_array(array('%{REQUEST_METHOD}', '^(GET|HEAD)$'), $r['conds'], true)));
+check('htaccess block: every rule serving a copy carries RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$ (0.13.1)', count($copyRules) === 2 && count(array_filter($copyRules, fn($r) => in_array($ajaxCond, $r['conds'], true))) === 2 && substr_count($block, "\nRewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest\$\n") === 2, $block);
+
+//Never cache with these cookies: a request carrying a listed cookie goes to ProcessWire, which
+//would not cache it either; the regex matches every name cookieSkip() does, or more (0.13.1)
+$cookieOf = function($list) use ($sp, $h) {
+	$sp->set('noCacheCookies', $list);
+	$conds = array_values(array_filter($h->rules()['rules'][0]['conds'], fn($c) => $c[0] === '%{HTTP_COOKIE}'));
+	$out = array($h->apacheBlock(), count($conds) === 1 ? $conds[0][1] : '');
+	$sp->set('noCacheCookies', '');
+	return $out;
+};
+list($ckBlock, $ckCond) = $cookieOf("currency\nab_*\n consent? \n");
+check('htaccess block with Never cache with these cookies "currency", "ab_*", "consent?": one cookie condition naming the login cookies and the three', $ckCond === '!(^|;\s*)(wire_challenge|wires_challenge|currency|ab[_.][^=;]*|consent[^=;])=' && substr_count($ckBlock, $ckCond) === 2, $ckCond);
+$ckRe = '/' . str_replace('/', '\\/', substr($ckCond, 1)) . '/';
+$ckHeaders = array(
+	'currency=EUR' => 1, 'a=1; currency=EUR' => 1, 'a=1;currency=EUR' => 1, 'ab.x=1' => 1, 'ab_=1' => 1, 'consentX=1' => 1, 'wire_challenge=1' => 1,
+	'mycurrency=1' => 0, 'currency2=1' => 0, 'a=currency=1' => 0, 'abx=1' => 0, 'consent=1' => 0, 'wire=abc' => 0, '' => 0,
+);
+$ckWrong = array();
+foreach($ckHeaders as $header => $want) if(preg_match($ckRe, $header) !== $want) $ckWrong[] = $header;
+check('...the condition refuses a request carrying a listed cookie, anywhere in the header, and no other', !count($ckWrong), json_encode($ckWrong));
+//wider, never narrower: every name cookieSkip() matches (as PHP hands it, '.' as '_') the regex matches as the browser sends it
+$ckLists = array('currency', 'ab_*', 'a?c', '[ab]x', 'pre\\*fix', 'we!rd*', '*', 'x_y.z');
+$ckNames = array('currency', 'ab_test', 'ab.test', 'abc', 'a.c', 'ax', 'bx', 'cx', 'pre*fix', 'prexfix', 'we!rdo', 'x_y.z', 'x.y.z', 'other', 'wire');
+$ckMissed = array();
+foreach($ckLists as $line) {
+	$sp->set('noCacheCookies', $line);
+	$re = '/^(?:' . str_replace('/', '\\/', $h->cookiePattern($line)) . ')$/';
+	foreach($ckNames as $sent) {
+		$php = str_replace(array('.', ' '), '_', $sent);
+		if($sp->publisher()->cookieSkip(array($php => '1')) !== '' && !preg_match($re, $sent)) $ckMissed[] = "$line: $sent";
+	}
+}
+$sp->set('noCacheCookies', '');
+check('...cookiePattern() matches every cookie name cookieSkip() skips, the name as the browser sends it', !count($ckMissed), json_encode($ckMissed));
+$ckHostile = array();
+foreach(array('a b', 'a"b', "a'b", 'a$1', 'a%{HTTP_HOST}', 'a;b', 'a)|(x', 'a=b', 'a\\') as $line) {
+	$p = $h->cookiePattern($line);
+	if(preg_match('/[\s"\'$%;()|=]/', str_replace(array('[^=;]', '\\-', '\\.'), '', $p))) $ckHostile[] = "$line => $p";
+}
+check('...a line holding a blank, a quote, $, %, ;, a bracket, | or = reaches the condition as a one-character wildcard, never as written', !count($ckHostile), json_encode($ckHostile));
+$ckUsing = $h->using(array('noCacheCookies' => 'currency'))->apacheBlock();
+$h->using(null);
+check('...a settings save\'s array is read (using()): the block it stores names its cookies', strpos($ckUsing, '|currency)=') !== false && strpos($h->apacheBlock(), 'currency') === false);
+check('...an empty list leaves the block as it was', $cookieOf('')[0] === $block && $cookieOf(" \n\n")[0] === $block);
 
 //hostile values for every setting the generator reads: each is left out, the block equals the
 //one built without it, so not even a newline gets through
@@ -426,12 +478,14 @@ $block010 = implode("\n", array(
 	'# The home page, from its copy.',
 	'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
 	'RewriteCond %{QUERY_STRING} ^$',
+	'RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$',
 	'RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=',
 	'RewriteCond %{REQUEST_FILENAME}/index\.html -f',
 	'RewriteRule ^$ index\.html [L]',
 	'# A page, from its copy, unless its directory holds an index file of its own.',
 	'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
 	'RewriteCond %{QUERY_STRING} ^$',
+	'RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$',
 	'RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=',
 	'RewriteCond %{REQUEST_FILENAME}/index.php !-f',
 	'RewriteCond %{REQUEST_FILENAME}/index\.html -f',
@@ -451,7 +505,7 @@ $sp->set('rootFiles', 'robots.txt /robots/');
 $offBlocks['off, a line'] = $h->apacheBlock();
 $sp->remove('rootFiles');
 $sp->remove('cacheNonHtml');
-check('htaccess block, switch off, no root file line: the 0.10.0 block byte for byte, sha1 428556d9e60563ecfdd25573877f4f703d1d6291; a root file line while the switch is off adds nothing', sha1($block010) === '428556d9e60563ecfdd25573877f4f703d1d6291' && $offBlocks === array_fill_keys(array_keys($offBlocks), $block010), json_encode(array_map('sha1', $offBlocks)));
+check('htaccess block, switch off, no root file line: the default block byte for byte (0.10.0\'s plus the ajax condition of 0.13.1), sha1 20ca80cdc0c9b286929226c9c2338a9c05ddf0e1; a root file line while the switch is off adds nothing', sha1($block010) === '20ca80cdc0c9b286929226c9c2338a9c05ddf0e1' && $offBlocks === array_fill_keys(array_keys($offBlocks), $block010), json_encode(array_map('sha1', $offBlocks)));
 //the switch on: the page rule for each typed name, after the HTML one, none for the home page
 $typedRules = array();
 foreach(array('index.html', 'cache.htm', 'index', 'index.htm') as $name) {
@@ -3871,7 +3925,7 @@ $gOf = function(array $set) use ($sp, $h) {
 	return $h->apacheBlock();
 };
 $gDefault = array($gOf(array()), $gOf(array('staticHostKey' => 1)), $gOf(array('staticBaseDir' => '')));
-check('generator: no base directory, with or without Static files per host, gives the step 06 block (0.10.0\'s, sha1 428556d9...)', $gDefault === array($block010, $block010, $block010));
+check('generator: no base directory, with or without Static files per host, gives the step 06 block (0.10.0\'s plus the ajax condition, sha1 20ca80cd...)', $gDefault === array($block010, $block010, $block010));
 $gBase = $gOf(array('staticBaseDir' => $bRel));
 $gWant = implode("\n", array(
 	'# BEGIN StaticPages',
@@ -3879,12 +3933,14 @@ $gWant = implode("\n", array(
 	'# The home page, from its copy in site/assets/static/.',
 	'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
 	'RewriteCond %{QUERY_STRING} ^$',
+	'RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$',
 	'RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=',
 	'RewriteCond %{REQUEST_FILENAME}/site/assets/static/index\.html -f',
 	'RewriteRule ^$ site/assets/static/index\.html [L]',
 	'# A page, from its index.html copy in site/assets/static/, unless its directory in the web root holds an index file of its own.',
 	'RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$',
 	'RewriteCond %{QUERY_STRING} ^$',
+	'RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$',
 	'RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=',
 	'RewriteCond %{REQUEST_FILENAME}/index.php !-f',
 	'RewriteCond %{REQUEST_FILENAME}/index.htm !-f',
@@ -3948,9 +4004,9 @@ $gOn = $gOf(array('staticBaseDir' => $bRel, 'cacheNonHtml' => 1, 'rootFiles' => 
 $gRules = $h->rules()['rules'];
 $gTargets = array_map(fn($r) => $r['target'], $gRules);
 $gRobots = array_values(array_filter($gRules, fn($r) => $r['pattern'] === '^robots\\.txt$'));
-$gServe = array_slice($gRules[0]['conds'], 0, 3);
+$gServe = array_slice($gRules[0]['conds'], 0, 4);
 check('generator, base directory, switch on, two root file lines: home, index.html, index.xml, index.txt from site/assets/static/, the rule to ProcessWire, then per root file its copy and its page, last', $gTargets === array('site/assets/static/index\\.html', 'site/assets/static/$1index\\.html', 'site/assets/static/$1index\\.xml', 'site/assets/static/$1index\\.txt', 'index.php?it=$1', 'site/assets/static/robots\\.txt', 'index.php?it=/robots/', 'site/assets/static/sitemap\\.xml', 'index.php?it=/sitemap.xml/'), json_encode($gTargets));
-check('...the root file copy rule: GET/HEAD, no query string, no login cookie, the site root from REQUEST_FILENAME plus PATH_INFO, its -f, [L]; the page rule after it has no condition, [L,QSA]', count($gRobots) === 2 && $gRobots[0]['conds'] === array_merge($gServe, array(array('%{REQUEST_FILENAME}%{PATH_INFO}', '^(.*/)robots\\.txt$'), array('%1site/assets/static/robots\\.txt', '-f'))) && $gRobots[0]['flags'] === '[L]' && $gRobots[1]['conds'] === array() && $gRobots[1]['flags'] === '[L,QSA]' && strpos($gOn, "RewriteRule ^robots\\.txt$ index.php?it=/robots/ [L,QSA]\n") !== false && $gServe === array(array('%{REQUEST_METHOD}', '^(GET|HEAD)$'), array('%{QUERY_STRING}', '^$'), array('%{HTTP_COOKIE}', '!(^|;\s*)(wire_challenge|wires_challenge)=')), json_encode($gRobots));
+check('...the root file copy rule: GET/HEAD, no query string, no login cookie, the site root from REQUEST_FILENAME plus PATH_INFO, its -f, [L]; the page rule after it has no condition, [L,QSA]', count($gRobots) === 2 && $gRobots[0]['conds'] === array_merge($gServe, array(array('%{REQUEST_FILENAME}%{PATH_INFO}', '^(.*/)robots\\.txt$'), array('%1site/assets/static/robots\\.txt', '-f'))) && $gRobots[0]['flags'] === '[L]' && $gRobots[1]['conds'] === array() && $gRobots[1]['flags'] === '[L,QSA]' && strpos($gOn, "RewriteRule ^robots\\.txt$ index.php?it=/robots/ [L,QSA]\n") !== false && $gServe === array(array('%{REQUEST_METHOD}', '^(GET|HEAD)$'), array('%{QUERY_STRING}', '^$'), array('%{HTTP:X-Requested-With}', '!^XMLHttpRequest$'), array('%{HTTP_COOKIE}', '!(^|;\s*)(wire_challenge|wires_challenge)=')), json_encode($gRobots));
 $gDerive = array();
 foreach($gRules as $r) if($r['pattern'] === '^(.+/)$' && strpos($r['target'], 'index.php') !== 0) $gDerive[] = json_encode(array_slice($r['conds'], -4));
 check('...each page rule (index.html, index.xml, index.txt) ends in the index.php and index.htm guards, the site root condition and its own -f', count($gDerive) === 3 && strpos($gDerive[1], '[["%{REQUEST_FILENAME}\/index.php","!-f"],["%{REQUEST_FILENAME}\/index.htm","!-f"],["$1::%{REQUEST_FILENAME}%{PATH_INFO}","^(.*)::(.*)\\\\1$"],["%2site\/assets\/static\/$1index\\\\.xml","-f"]]') === 0, json_encode($gDerive));
@@ -5344,7 +5400,7 @@ $cHostConds = function(array $rule) {
 	return $out;
 };
 $cPlain = array($cGen(array())[0], $cGen(array('cacheHosts' => ''))[0], $cGen(array('cacheHosts' => " \n\n"))[0]);
-check('generator: Cache only these hosts absent, empty or blank lines gives the step 06 block (sha1 428556d9...)', $cPlain === array($block010, $block010, $block010) && sha1($block010) === '428556d9e60563ecfdd25573877f4f703d1d6291');
+check('generator: Cache only these hosts absent, empty or blank lines gives the step 06 block (sha1 20ca80cd...)', $cPlain === array($block010, $block010, $block010) && sha1($block010) === '20ca80cdc0c9b286929226c9c2338a9c05ddf0e1');
 
 list($cB, $cR, $cN) = $cGen(array('cacheHosts' => "Example.test\nwww.example.test:8080\nbad host\n[::1]\na\$1\n%{HTTP_HOST}\nexample.test\nx..y\n-x.test"));
 $cCond = array('%{HTTP_HOST}', '^(?:example\\.test|www\\.example\\.test\\:8080)$', '[NC]');

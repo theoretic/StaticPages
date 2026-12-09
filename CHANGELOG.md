@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.13.1 (unreleased)
+
+Fixes from an audit of 0.13.0. No setting, table or config key changes.
+
+### What happens on an existing site
+- **Changed: the StaticPages block gets one line more in each rule serving a copy**,
+  `RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$`. Every site's block reads as
+  `outdated` after the update, and the first superuser admin request (or CLI run) rewrites it,
+  with a backup, as after any change of the settings it is made from. A site that chose *Keep
+  them* adds the line to its own rules by hand.
+
+### Fixed
+- **The block served copies to requests ProcessWire would not have cached.** An ajax request
+  (`$config->ajax`) got the page's copy instead of the fragment its template renders. A request
+  carrying a cookie of *Never cache with these cookies* got the copy made for visitors without
+  it (the default currency, no consent): the block's cookie condition now names those cookies
+  too, `*` and `?` as wildcards, matched as `cookieSkip()` matches them or wider. With
+  `$config->sessionChallenge` off the block named no login cookie, so logged-in users got the
+  guests' copies: core sets `<session name>_challenge` on every login all the same, and the
+  condition is now there whatever that setting says.
+
 ## 0.13.0 (2026-11-24)
 
 A save can be matched to the finds it touches by the fields they filter and sort on, static

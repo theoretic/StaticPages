@@ -533,12 +533,14 @@ hand*.
 # The home page, from its copy in site/assets/static/.
 RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
 RewriteCond %{QUERY_STRING} ^$
+RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$
 RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=
 RewriteCond %{REQUEST_FILENAME}/site/assets/static/index\.html -f
 RewriteRule ^$ site/assets/static/index\.html [L]
 # A page, from its index.html copy in site/assets/static/, unless its directory in the web root holds an index file of its own.
 RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
 RewriteCond %{QUERY_STRING} ^$
+RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$
 RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=
 RewriteCond %{REQUEST_FILENAME}/index.php !-f
 RewriteCond %{REQUEST_FILENAME}/index.htm !-f
@@ -880,12 +882,14 @@ ProcessWire's `index.php`), made from its settings. With the default settings it
 # The home page, from its copy.
 RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
 RewriteCond %{QUERY_STRING} ^$
+RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$
 RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=
 RewriteCond %{REQUEST_FILENAME}/index\.html -f
 RewriteRule ^$ index\.html [L]
 # A page, from its copy, unless its directory holds an index file of its own.
 RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
 RewriteCond %{QUERY_STRING} ^$
+RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$
 RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=
 RewriteCond %{REQUEST_FILENAME}/index.php !-f
 RewriteCond %{REQUEST_FILENAME}/index\.html -f
@@ -906,10 +910,15 @@ What it does:
   `a/b/index.html`. With *Cache XML and plain text responses* checked, also from `a/b/index.xml`
   and `a/b/index.txt`, and a file of *Replace these root files with pages* goes to its page while
   it does not exist: see *XML and plain text* and *robots.txt and sitemap.xml*.
-- A query string, any other method (a form's `POST`) and the login cookie
-  (`<session name>_challenge`, for the http and the https session name) go to ProcessWire, which
-  renders the page. The cookie condition is there only while `$config->sessionChallenge` is on, as
-  it is by default; without it a logged-in visitor gets the copies too.
+- A query string, any other method (a form's `POST`), an ajax request (`X-Requested-With:
+  XMLHttpRequest`, what sets `$config->ajax`), the login cookie (`<session name>_challenge`, for
+  the http and the https session name) and a cookie listed in *Never cache with these cookies* go
+  to ProcessWire, which renders the page. Core sets the login cookie with
+  `$config->sessionChallenge` off as well. A listed cookie name is matched as `cookieSkip()`
+  matches it, or wider: `*` any run of characters; `?`, a `[...]` class and any character other
+  than a letter, a digit, `.`, `-` or `_` one character; `_` also `.`, which PHP turns into `_`.
+  With `currency` and `ab_*` listed the cookie condition reads
+  `!(^|;\s*)(wire_challenge|wires_challenge|currency|ab[_.][^=;]*)=`.
 - Any other request for an existing directory, with its trailing slash, goes to ProcessWire. That
   covers a directory that holds no copy (`/a/` when only `/a/b/` is cached), where the stock rules
   would answer 403, and a directory made by hand holding an `index.html`, where they would serve
@@ -1225,6 +1234,7 @@ immediately before the `# PW-PAGENAME` line:
 RewriteCond %{HTTP_HOST} ^(www\.)?example\.com$ [NC]
 RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
 RewriteCond %{QUERY_STRING} ^$
+RewriteCond %{HTTP:X-Requested-With} !^XMLHttpRequest$
 RewriteCond %{HTTP_COOKIE} !(^|;\s*)(wire_challenge|wires_challenge)=
 RewriteCond %{DOCUMENT_ROOT}/en%{REQUEST_URI}index.html -f
 RewriteRule ^(.*/)?$ en/$1index.html [L]
