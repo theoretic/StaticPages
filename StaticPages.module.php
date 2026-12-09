@@ -761,15 +761,29 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 		//Only a save of the whole config is one: this module stores single keys of its own
 		//(saveConfig with a key and a value) from any request, a front end POST among them
 		if( $class === $this->className() ){
-			if( !is_array( $event->arguments(1) ) ) return;
-			$this->wiper()->warnPageDirsProtected( $event->arguments(1) );
-			$this->publisher()->warnInvalidCsrfPatterns( $event->arguments(1) );
-			$this->warnIgnoredWipeAll( $event->arguments(1) );
-			$this->warnNonStaticTyped( $event->arguments(1) );
-			$this->warnRootFiles( $event->arguments(1) );
-			$this->baseDirOnSave( $event->arguments(1) );
-			$this->htaccessOnSave( $event->arguments(1) );
-			$this->rootFilesOnSave( $event->arguments(1) );
+			$data = $event->arguments(1);
+			if( !is_array($data) ) return;
+			//the config is stored already: a step that fails is logged and shown, and the steps
+			//after it still run, the .htaccess and the root files above all
+			$steps = array(
+				'the protected page dirs warning' => fn() => $this->wiper()->warnPageDirsProtected($data),
+				'the CSRF pattern warning' => fn() => $this->publisher()->warnInvalidCsrfPatterns($data),
+				'the wipe-all warning' => fn() => $this->warnIgnoredWipeAll($data),
+				'the non-static typed warning' => fn() => $this->warnNonStaticTyped($data),
+				'the root files warning' => fn() => $this->warnRootFiles($data),
+				'the base directory' => fn() => $this->baseDirOnSave($data),
+				'the .htaccess' => fn() => $this->htaccessOnSave($data),
+				'the root files' => fn() => $this->rootFilesOnSave($data),
+				);
+			foreach( $steps as $what => $step ){
+				try {
+					$step();
+				}
+				catch( \Throwable $e ){
+					$this->logDrain( "settings save: $what failed: " . $e->getMessage() );
+					$this->error( "StaticPages, settings save: $what failed: " . $e->getMessage() );
+				}
+			}
 			if( !$this->wire()->input->post('forceWipeOnModuleSave') ) return;
 			//full disk scan: also catches files the manifest does not know about. With Dry run
 			//checked it only lists them

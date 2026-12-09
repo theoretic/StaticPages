@@ -5935,6 +5935,29 @@ htClean($tmpRoot);
 htForget($tmp);
 htClearPending($sp);
 
+//a settings save whose warning step throws: logged and shown, and the steps after it still run,
+//the .htaccess among them (0.13.2)
+htPut($htFile, $stock);
+$ssProp = new \ReflectionProperty(StaticPages::class, 'publisher');
+$ssProp->setAccessible(true);
+$ssReal = $sp->publisher();
+$ssProp->setValue($sp, $wire->wire(new class($sp) extends StaticPagesPublisher {
+	public function warnInvalidCsrfPatterns($data) { throw new \RuntimeException('a test failure'); }
+}));
+$ssLog = logText($tmp);
+$ssNotices = count($wire->notices);
+try {
+	htSave($sp, array());
+	$ssThrown = '';
+} catch(\Throwable $e) {
+	$ssThrown = $e->getMessage();
+}
+$ssProp->setValue($sp, $ssReal);
+$ssTexts = htNoticeTexts($wire, $ssNotices);
+check('a settings save whose CSRF pattern warning throws: no exception out of the save, a log line and an error naming the step, and the .htaccess step after it still writes the block', $ssThrown === '' && strpos(substr(logText($tmp), strlen($ssLog)), 'settings save: the CSRF pattern warning failed: a test failure') !== false && count(array_filter($ssTexts, fn($t) => strpos($t, 'the CSRF pattern warning failed') !== false)) === 1 && $h->status()['state'] === 'current', json_encode(array($ssThrown, $ssTexts, $h->status()['state'])));
+htClean($tmpRoot);
+htForget($tmp);
+htClearPending($sp);
 //Replace from the settings: what step 4's Replace gives; with Dry run nothing, the text logged
 htPut($htFile, $candidateFixture);
 $expected = $h->write(true, true)['text'];

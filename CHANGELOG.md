@@ -35,6 +35,10 @@ The medium findings of the 0.13.0 audit. No setting, table or config key changes
 - **The generation stamp and `expire.next` failed silently.** With the cache dir not writable,
   the guard against a render publishing what it read before a save, and expiry, stopped working
   without a word. Each such failure is now logged, once per file and request.
+- **A failing step of a settings save skipped the steps after it.** The config was stored
+  already; an exception in one of the warnings ended the save hook, so the base directory, the
+  `.htaccess` and the root files were left as the old settings had them. Each step now runs on
+  its own: a failure is logged and shown as an error naming the step, and the next step runs.
 
 ## 0.13.1 (2026-12-09)
 
