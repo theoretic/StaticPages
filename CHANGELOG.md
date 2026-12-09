@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.4 (unreleased)
+
+### Fixed
+- **Uninstalling could delete a hand-written stock `DirectoryIndex` line.** `remove()` took the
+  stock line right after a commented-out `DirectoryIndex` for the one Replace added: once that
+  line had been deleted by hand, a hand-written stock line in its place went. Replace now writes
+  the comment `# StaticPages-added: …` after the stock line it adds, and `remove()` takes a stock
+  line out only with that comment after it. A file without any such comment, replaced by 0.13.3
+  or before, is undone as before.
+
 ## 0.13.3 (2026-12-09)
 
 The low-risk findings of the 0.13.0 audit. No setting, table or config key changes.

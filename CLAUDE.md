@@ -104,9 +104,11 @@ read it). PW core: `D:/install/processwire/wire` (3.0.274); read it instead of g
 - The root `.htaccess` is changed only between `# BEGIN StaticPages` and `# END StaticPages`
   (one block, immediately before `# PW-PAGENAME`). On an operator's Replace, hand-written lines
   get the prefix `# StaticPages-replaced: `, and a stock `DirectoryIndex` line is added after a
-  prefixed one. Nothing else is touched and no line is ever deleted; `remove()` gives the file
-  back byte for byte. Never from a front-end request; always after a backup. The markers and the
-  prefix are on-disk format: keep them.
+  prefixed one, with the comment `StaticPagesHtaccess::addedMarker` after it (0.13.4; a file
+  without one anywhere is a Replace of 0.13.3 or before). Nothing else is touched and no line is
+  ever deleted; `remove()` gives the file back byte for byte. Never from a front-end request;
+  always after a backup. The markers, the prefix and the added marker are on-disk format: keep
+  them.
 - Bookkeeping keys, absent by default and no field of the form: `indexSchema`, `htaccessNotice`
   and `uninstalling` are saved past the config hooks (`$modules->configs->saveConfig()`),
   `htaccessKeep` by the settings save that chose Keep. `uninstalling` goes with the module's row;

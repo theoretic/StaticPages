@@ -83,6 +83,11 @@ class StaticPagesHtaccess extends Wire {
 	//the stock line (htaccess.txt :170) Replace writes after a hand DirectoryIndex it prefixes
 	const stockDirectoryIndex = 'DirectoryIndex index.php index.html index.htm';
 
+	//the comment Replace writes right after that stock line (0.13.4): remove() deletes a stock
+	//line after a prefixed DirectoryIndex only with it, so a hand-written one is never taken for
+	//ours. A file without any such comment was replaced by 0.13.3 or before
+	const addedMarker = '# StaticPages-added: the line above stands in for the DirectoryIndex line commented out';
+
 	//backups kept, seconds to wait for the lock, seconds for the check request
 	const keepBackups = 5;
 	const lockWait = 10;
@@ -1389,7 +1394,7 @@ class StaticPagesHtaccess extends Wire {
 					if( $this->isStockLine($text) || strpos( $text, self::replacedPrefix ) === 0 ) continue;
 					preg_match( '/^[ \t]*/', $text, $indent );
 					$edits[] = array( $lines[$n]['offset'], 0, self::replacedPrefix );
-					$edits[] = array( $lines[$n]['offset'] + strlen($text), 0, $eol . $indent[0] . self::stockDirectoryIndex );
+					$edits[] = array( $lines[$n]['offset'] + strlen($text), 0, $eol . $indent[0] . self::stockDirectoryIndex . $eol . $indent[0] . self::addedMarker );
 					$directoryIndex[] = $n;
 					continue;
 				}
@@ -1505,21 +1510,47 @@ class StaticPagesHtaccess extends Wire {
 
 		$prefixed = array();
 		$directoryIndex = array();
-		$skip = 0;
+		$skip = array();
+		$isMarker = fn($n) => isset( $lines[$n] ) && trim( $lines[$n]['text'] ) === self::addedMarker;
+		$isStock = fn($n) => isset( $lines[$n] ) && trim( $lines[$n]['text'] ) === self::stockDirectoryIndex;
+		//lines n+1 to $last taken out with the line end before each
+		$cut = function($n, $last) use ($lines, &$edits) {
+			$from = $lines[$n]['offset'] + strlen( $lines[$n]['text'] );
+			$to = $lines[$last]['offset'] + strlen( $lines[$last]['text'] );
+			$edits[] = array( $from, $to - $from, '' );
+		};
+		//a file holding no marker anywhere was replaced by 0.13.3 or before: there the stock line
+		//right after a prefixed DirectoryIndex is taken for the one Replace wrote, as it was then
+		$legacy = true;
+		foreach( $lines as $n => $line ) if( $isMarker($n) ) $legacy = false;
 		foreach( $lines as $n => $line ){
-			if( $n === $skip ) continue;
+			if( isset( $skip[$n] ) ) continue;
 			if( $block && $n >= $block[0] && $n <= $block[1] ) continue;
+			//a marker no prefixed DirectoryIndex is above any more: ours all the same
+			if( $isMarker($n) && $n > 1 ){
+				$cut( $n - 1, $n );
+				continue;
+			}
 			if( strpos( $line['text'], self::replacedPrefix ) !== 0 ) continue;
 			$edits[] = array( $line['offset'], strlen(self::replacedPrefix), '' );
 			$prefixed[] = $n;
-			//the stock DirectoryIndex line a Replace wrote right after a hand one
+			//the stock DirectoryIndex line a Replace wrote right after a hand one, with the marker
+			//after it; without the marker, only in a file from before the marker
 			$rest = substr( $line['text'], strlen(self::replacedPrefix) );
-			if( preg_match( '/^\s*DirectoryIndex\s/i', $rest ) && isset( $lines[$n + 1] ) && trim( $lines[$n + 1]['text'] ) === self::stockDirectoryIndex ){
-				$from = $line['offset'] + strlen( $line['text'] );
-				$to = $lines[$n + 1]['offset'] + strlen( $lines[$n + 1]['text'] );
-				$edits[] = array( $from, $to - $from, '' );
+			if( !preg_match( '/^\s*DirectoryIndex\s/i', $rest ) ) continue;
+			if( $isStock($n + 1) && $isMarker($n + 2) ){
+				$cut( $n, $n + 2 );
 				$directoryIndex[] = $n + 1;
-				$skip = $n + 1;
+				$skip[$n + 1] = $skip[$n + 2] = true;
+			}
+			else if( $isMarker($n + 1) ){
+				$cut( $n, $n + 1 );
+				$skip[$n + 1] = true;
+			}
+			else if( $legacy && $isStock($n + 1) ){
+				$cut( $n, $n + 1 );
+				$directoryIndex[] = $n + 1;
+				$skip[$n + 1] = true;
 			}
 		}
 
@@ -1538,6 +1569,7 @@ class StaticPagesHtaccess extends Wire {
 				$t = trim( $line['text'] );
 				if( $t === self::markerBegin || $t === self::markerEnd ) return 'a StaticPages marker line is left';
 				if( strpos( $line['text'], self::replacedPrefix ) === 0 ) return 'a prefixed line is left';
+				if( $t === self::addedMarker ) return 'a "' . trim( substr( self::addedMarker, 0, 20 ) ) . '" line is left';
 			}
 			return '';
 		}

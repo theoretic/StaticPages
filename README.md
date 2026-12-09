@@ -1037,7 +1037,11 @@ The settings form shows them with their line numbers, and *Hand-written rules fo
     *Keep them* is chosen for it. Replace is refused when such a rule stands below the place of
     the block.
   - A `DirectoryIndex` line that listed the static file first is commented out, and the stock
-    line `DirectoryIndex index.php index.html index.htm` is added after it.
+    line `DirectoryIndex index.php index.html index.htm` is added after it, followed by the comment
+    `# StaticPages-added: …` that marks it as the module's. Uninstalling takes the stock line
+    out only with that comment after it (or, in a file a Replace of 0.13.3 or before wrote, which
+    has no such comment, the stock line right after the commented-out one), and the comment
+    itself wherever it is.
   - Replace is refused, with the reason on the form, when it would leave a kept rule without its
     hand-written condition, or an active `RewriteCond` right above the block, or no active rule
     that hands every request to `index.php` (the stock rule 19,

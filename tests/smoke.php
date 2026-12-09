@@ -967,6 +967,7 @@ function htCompare($fixture, $new, array $hand) {
 		if($t === '# BEGIN StaticPages') { $inBlock = true; continue; }
 		if($inBlock) { if($t === '# END StaticPages') $inBlock = false; continue; }
 		if($t === StaticPagesHtaccess::stockDirectoryIndex && strpos($prev, $prefix) === 0 && preg_match('/^\s*DirectoryIndex\s/i', substr($prev, strlen($prefix)))) { $prev = $l; continue; }
+		if($t === StaticPagesHtaccess::addedMarker && trim($prev) === StaticPagesHtaccess::stockDirectoryIndex) { $prev = $l; continue; }
 		$out[] = $l;
 		$prev = $l;
 	}
@@ -1108,10 +1109,33 @@ $r = $h->write(false, true);
 $new = (string) file_get_contents($htFile);
 $after = $h->status();
 list($bad, $prefixed) = htCompare($fixture, $new, $handLines);
-check('htaccess Replace, S3: the hand DirectoryIndex line is prefixed and the stock DirectoryIndex line follows it; named in the result; current', $r['ok'] && $after['state'] === 'current' && strpos($new, "DirectoryIndex index.php index.html index.htm\n{$prefix}DirectoryIndex index.html index.php\nDirectoryIndex index.php index.html index.htm\n") !== false && $r['directoryIndex'] === array(171) && strpos(implode(' ', $r['messages']), 'DirectoryIndex') !== false && !count($bad) && in_array(171, $prefixed, true), json_encode(array($r['message'], $bad, $prefixed)));
+check('htaccess Replace, S3: the hand DirectoryIndex line is prefixed and the stock DirectoryIndex line follows it, then the marker line (0.13.4); named in the result; current', $r['ok'] && $after['state'] === 'current' && strpos($new, "DirectoryIndex index.php index.html index.htm\n{$prefix}DirectoryIndex index.html index.php\nDirectoryIndex index.php index.html index.htm\n" . StaticPagesHtaccess::addedMarker . "\n") !== false && $r['directoryIndex'] === array(171) && strpos(implode(' ', $r['messages']), 'DirectoryIndex') !== false && !count($bad) && in_array(171, $prefixed, true), json_encode(array($r['message'], $bad, $prefixed)));
 $r = $h->remove();
 check('htaccess remove after a Replace with S3: the stock line it added goes, the hand line is back, the fixture byte for byte', $r['ok'] && file_get_contents($htFile) === $fixture && $r['directoryIndex'] === array(172), json_encode(array($r['message'], $r['directoryIndex'])));
+
+//remove() deletes a stock DirectoryIndex line after a prefixed one only with the marker after it;
+//in a file holding no marker (a Replace of 0.13.3 or before) as it did then (0.13.4)
+$diPre = "{$prefix}DirectoryIndex index.html index.php";
+$diStock = StaticPagesHtaccess::stockDirectoryIndex;
+$diMark = StaticPagesHtaccess::addedMarker;
+$diHand = htInsert($stock, 'DirectoryIndex index.php index.html index.htm', array('DirectoryIndex index.html index.php', $diStock), true);
+$diCases = array(
+	//our pair deleted by hand, a hand-written stock line right after the prefixed one, a marker elsewhere
+	'hand stock line kept' => array(htInsert(htInsert($stock, 'DirectoryIndex index.php index.html index.htm', array($diPre, $diStock), true), '# PW-PAGENAME', array($diMark)), $diHand),
+	//only our stock line deleted by hand: the marker goes, the hand line after it stays
+	'marker alone' => array(htInsert($stock, 'DirectoryIndex index.php index.html index.htm', array($diPre, $diMark, $diStock), true), $diHand),
+	//a 0.13.3 Replace: no marker anywhere, the stock line after the prefixed one is ours
+	'0.13.3 file' => array(htInsert($stock, 'DirectoryIndex index.php index.html index.htm', array($diPre, $diStock), true), htInsert($stock, 'DirectoryIndex index.php index.html index.htm', array('DirectoryIndex index.html index.php'), true)),
+);
+$diBad = array();
+foreach($diCases as $diLabel => $diCase) {
+	htClean($tmpRoot);
+	htPut($htFile, $diCase[0]);
+	$r = $h->remove();
+	if(!$r['ok'] || file_get_contents($htFile) !== $diCase[1]) $diBad[$diLabel] = array($r['done'], $r['message']);
+}
 htClean($tmpRoot);
+check('htaccess remove: a hand-written stock DirectoryIndex line after the prefixed one stays when the marker says ours is gone; a marker left alone goes; a file without any marker is undone as 0.13.3 did', !count($diBad), json_encode($diBad));htClean($tmpRoot);
 
 //[changed by user decision 2026-11-17] a candidate between the stock 16A condition and rule 19:
 //Replace succeeds, the 16A line stays and joins rule 19 again
