@@ -1972,8 +1972,19 @@ class StaticPagesHtaccess extends Wire {
 			$sp->logDrain( 'uninstall: htaccess: ' . $e->getMessage() );
 		}
 
+		//the flag counts for uninstallingMaxAge: kept fresh through a long delete, every 500 files
+		//once a quarter of that age has passed, and after each step
+		$marked = time();
+		$keep = function() use ($sp, &$marked) {
+			if( time() - $marked < StaticPages::uninstallingMaxAge / 4 ) return;
+			$sp->markUninstalling(true);
+			$marked = time();
+		};
+		$keep();
+
 		try {
 			$wiper = $sp->wiper();
+			$wiper->progress = $keep;
 			if( $sp->index()->ensureTables() ) $out['copies'] = $wiper->wipeIndexed(null);
 			else if( is_file( $sp->manifestPath() ) ) $out['copies'] = $wiper->wipeCachesManifest();
 			if( $out['copies'] !== null ){
@@ -1985,6 +1996,10 @@ class StaticPagesHtaccess extends Wire {
 		catch( \Throwable $e ){
 			$sp->logDrain( 'uninstall: the static copies could not be deleted: ' . $e->getMessage() );
 		}
+		finally {
+			$sp->wiper()->progress = null;
+		}
+		$keep();
 
 		//the root file originals after the copies, before forget() [decided by user, Q15 (a)]:
 		//each listed name's recorded copy goes if still there, then its dot backup is renamed back

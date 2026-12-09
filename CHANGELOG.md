@@ -26,6 +26,17 @@ The low-risk findings of the 0.13.0 audit. No setting, table or config key chang
 - **A line continued by a trailing backslash** right above the place of the block would have
   joined the block's first line: the write is refused with the line named. Replace is refused
   for hand-written rules holding such a line, which the heuristic reads line by line.
+- **`newDirPermissions` went into `octdec()` unchecked**: `rwx` gave mode 0, `0444` dirs the
+  module could not write into. Three or four octal digits giving the owner read, write and
+  search are taken; anything else gives 0755 and a log line.
+- **A dry run wipe could create the index tables**, and with them import the manifest and delete
+  it. A dry run now uses the tables only when they are known to be there, and lists by the
+  manifest or the scan otherwise.
+- **An uninstall running longer than an hour lost its flag** (`uninstalling` counts for an hour),
+  and requests cached again while the copies were deleted. The flag is now stored again every
+  quarter of that time during the delete, and after each step.
+- `staticBaseDir()` keeps its answer per request while the path stays the same kind of thing (no
+  file, dir, link): it was resolved again for every file a wipe deleted.
 
 ## 0.13.2 (2026-12-09)
 

@@ -6346,6 +6346,60 @@ htClearPending($sp);
 $h->using(null);
 check('the .htaccess manager checks leave no .htaccess, no backup and no temporary file on the temporary root', !file_exists($htFile) && !htBackups($tmpRoot) && !htTmp($tmpRoot));
 
+////  low-risk fixes of the 0.13.0 audit (0.13.3)
+
+//newDirPermissions: three or four octal digits giving the owner rwx, else 0755, logged once
+$ndBefore = $sp->get('newDirPermissions');
+$ndLog = logText($tmp);
+$ndGot = array();
+foreach(array('0775', '755', 'rwx', '0444', '', 'rwx') as $ndValue) {
+	$sp->set('newDirPermissions', $ndValue);
+	$ndGot[] = decoct($sp->newDirMode());
+}
+$ndLines = substr(logText($tmp), strlen($ndLog));
+if($ndBefore === null) $sp->remove('newDirPermissions'); else $sp->set('newDirPermissions', $ndBefore);
+check('newDirMode(): 0775 and 755 taken, rwx, 0444 (no owner write) and none give 0755; a refused value logged once per request', $ndGot === array('775', '755', '755', '755', '755', '755') && substr_count($ndLines, 'New directory permissions "rwx" refused') === 1 && substr_count($ndLines, 'New directory permissions "0444" refused') === 1 && strpos($ndLines, 'New directory permissions "" refused') === false, json_encode(array($ndGot, $ndLines)));
+
+//a dry run creates no index tables: with none known it lists by the manifest, which stays
+$drReady = new \ReflectionProperty(StaticPagesIndex::class, 'tablesReady');
+$drReady->setAccessible(true);
+$drSchema = $sp->get('indexSchema');
+$drManifest = $sp->manifestPath();
+$drManifestBefore = is_file($drManifest) ? file_get_contents($drManifest) : null;
+putFiles($tmpRoot, array("$Pdir/drx/index.html"));
+file_put_contents($drManifest, "$Pdir/drx/index.html\n");
+$drReady->setValue($sp->index(), null);
+$sp->remove('indexSchema');
+$drResult = $sp->wipeCaches(false, true);
+$drAfter = array(is_file($drManifest), $drReady->getValue($sp->index()), is_file("$tmpRoot$Pdir/drx/index.html"), in_array("$Pdir/drx/index.html", $drResult['paths'] ?? array(), true));
+$sp->set('indexSchema', $drSchema);
+$drReady->setValue($sp->index(), true);
+if($drManifestBefore === null) @unlink($drManifest); else file_put_contents($drManifest, $drManifestBefore);
+@unlink("$tmpRoot$Pdir/drx/index.html");
+@rmdir("$tmpRoot$Pdir/drx");
+check('a dry run wipe with no index tables known creates none: it lists by the manifest, which stays, and deletes nothing', $drAfter === array(true, null, true, true), json_encode($drAfter));
+
+//a long delete calls the wiper's progress callable every 500 files; onUninstall() leaves none set
+$pgSeen = array();
+$sp->wiper()->progress = function($n) use (&$pgSeen) { $pgSeen[] = $n; };
+$pgFiles = array();
+for($i = 0; $i < 1000; $i++) $pgFiles[] = "/sp-progress-$i/index.html";
+$sp->wiper()->deleteStaticFiles($pgFiles, true);
+$sp->wiper()->progress = null;
+check('deleteStaticFiles(): the progress callable is called at 500 and 1000 files', $pgSeen === array(500, 1000), json_encode($pgSeen));
+
+//staticBaseDir(): the answer is kept per request while the path stays the same kind of thing
+$bmBefore = $sp->get('staticBaseDir');
+$sp->set('staticBaseDir', 'sp-memo-base');
+$bmNone = $sp->staticBaseDir();
+file_put_contents("$tmpRoot/sp-memo-base", 'x');
+clearstatcache();
+$bmFile = $sp->staticBaseDir();
+@unlink("$tmpRoot/sp-memo-base");
+clearstatcache();
+$bmAgain = $sp->staticBaseDir();
+if($bmBefore === null) $sp->remove('staticBaseDir'); else $sp->set('staticBaseDir', $bmBefore);
+check('staticBaseDir(): a value accepted while nothing is there is refused once a file takes its place, and accepted again when it is gone', $bmNone === 'sp-memo-base' && $bmFile === '' && $bmAgain === 'sp-memo-base', json_encode(array($bmNone, $bmFile, $bmAgain)));
 ////  config hooks
 
 $data = $modules->getConfig('StaticPages');

@@ -72,6 +72,12 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 	//the refused base directory values logged in this request, see staticBaseDir()
 	private $baseDirLogged = array();
 
+	//checkBaseDir() per request, by value and what the disk says of the path, see staticBaseDir()
+	private $baseDirMemo = array();
+
+	//the refused newDirPermissions values logged in this request, see newDirMode()
+	private $modeLogged = array();
+
 	//the file that marks a base directory as the module's own: without it nothing is written into
 	//the base directory and nothing deleted from it [decided by user, Q34 A (b)]
 	const baseDirMarker = '.staticpages';
@@ -1055,8 +1061,7 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 			return;
 		}
 
-		$mode = octdec($this->newDirPermissions);
-		if( !$mode ) $mode = 0755;
+		$mode = $this->newDirMode();
 
 		$dirExisted = is_dir($dir);
 		if( !$dirExisted && !mkdir($dir, $mode, true) && !is_dir($dir) ){
@@ -1264,7 +1269,8 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 		if( $forceScan )
 			$result = $this->wiper()->wipeScan($dryRun);
 
-		else if( $this->index()->ensureTables() )
+		//a dry run creates no tables: one that would import the manifest and delete it
+		else if( $dryRun ? $this->index()->tablesKnownReady() : $this->index()->ensureTables() )
 			$result = $this->wiper()->wipeIndexed(null, $dryRun);
 
 		else if( is_file( $this->manifestPath() ) )
@@ -1604,12 +1610,39 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 		else if( $this->baseDirOverride !== null ) $raw = $this->baseDirOverride;
 		else $raw = $this->configValue('staticBaseDir', '');
 		$raw = trim( (string) $raw );
-		list( $dir, $why ) = $this->checkBaseDir($raw);
+		//asked for every file a wipe deletes: checkBaseDir() resolves paths, so its answer is
+		//kept per request, for as long as the path is the same kind of thing (none, dir, link)
+		if( $raw === '' ) return '';
+		$probe = $this->rootPath() . '/' . str_replace( '\\', '/', $raw );
+		$key = $this->rootPath() . "\n" . $raw . "\n" . ( is_link($probe) ? 'l' : ( is_dir($probe) ? 'd' : ( file_exists($probe) ? 'f' : '-' ) ) );
+		if( isset( $this->baseDirMemo[$key] ) ) list( $dir, $why ) = $this->baseDirMemo[$key];
+		else list( $dir, $why ) = $this->baseDirMemo[$key] = $this->checkBaseDir($raw);
 		if( $why !== '' && !isset( $this->baseDirLogged[$raw] ) ){
 			$this->baseDirLogged[$raw] = true;
 			$this->logDrain( 'Static base directory "' . preg_replace( '/[\x00-\x1f]/', ' ', $raw ) . "\" refused: $why; static copies stay in the site root" );
 		}
 		return $dir;
+	}
+
+	/**
+	 * The mode of a dir the module creates, from newDirPermissions: three or four octal digits
+	 * (755, 0775), the owner's rwx among them. Anything else, or none, gives 0755, logged once
+	 * per value and request
+	 *
+	 * #pw-internal
+	 *
+	 */
+	public function newDirMode(){
+		$raw = trim( (string) $this->newDirPermissions );
+		if( preg_match( '/^0?[0-7]{3}$/D', $raw ) ){
+			$mode = octdec($raw);
+			if( ( $mode & 0700 ) === 0700 ) return $mode;
+		}
+		if( $raw !== '' && !isset( $this->modeLogged[$raw] ) ){
+			$this->modeLogged[$raw] = true;
+			$this->logDrain( 'New directory permissions "' . preg_replace( '/[\x00-\x1f]/', ' ', $raw ) . '" refused: three octal digits that give the owner read, write and search (755, 0775) are expected; 0755 is used' );
+		}
+		return 0755;
 	}
 
 	/** #pw-internal */
@@ -1709,8 +1742,7 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 	private function makeBaseDir($dir){
 		//creates $dir with its parents and puts the marker in it; a request creating it at the
 		//same time is no failure
-		$mode = octdec($this->newDirPermissions);
-		if( !$mode ) $mode = 0755;
+		$mode = $this->newDirMode();
 		if( !@mkdir($dir, $mode, true) && !is_dir($dir) ){
 			$this->logDrain( "Static base directory: could not create $dir" );
 			return false;

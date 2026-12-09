@@ -38,6 +38,9 @@ class StaticPagesWiper extends Wire {
 	protected $protectedRealMemo = array();
 	protected $rootRealMemo = array();
 
+	//a callable($count) deleteStaticFiles() calls every 500 files, or null
+	public $progress = null;
+
 	public function __construct(StaticPages $sp) {
 		parent::__construct();
 		$this->sp = $sp;
@@ -120,9 +123,14 @@ class StaticPagesWiper extends Wire {
 		$failed = array();
 		$deleted = array();
 
+		$count = 0;
 		foreach( $files as $relative ){
 
 			$relative = (string) $relative;
+
+			//a long delete tells whoever asked to know, every 500 files (the uninstall keeps its
+			//flag fresh this way)
+			if( $this->progress !== null && ++$count % 500 === 0 ) call_user_func( $this->progress, $count );
 
 			//the index could have been tampered with, validating every entry before deletion
 			if( $relative === '' || strpos($relative, '..') !== false || strpos($relative, "\0") !== false ) continue;
