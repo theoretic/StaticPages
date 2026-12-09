@@ -2925,6 +2925,28 @@ $kH2 = array('**' => $kHash('sp-trk/**'), '**/*' => $kHash('sp-trk/**/*'), '*' =
 rrmdir("$tmpRoot/sp-trk");
 check('tracked pattern sp-trk/** hashes the files of every subdir as sp-trk/**/* does, and sees a change two dirs down; sp-trk/* the top level alone', $kH['**'] === $kH['**/*'] && $kH['*'] !== $kH['**'] && $kH2['**'] !== $kH['**'] && $kH2['**'] === $kH2['**/*'] && $kH2['*'] === $kH['*'], json_encode(array($kH, $kH2)));
 
+//the exclusion of ProcessWire's and the module's own dirs, whatever the spelling a pattern walks
+//them under: ./, .., doubled slashes, and letter case on Windows (0.13.2)
+$exTr = $sp->tracker();
+$exCache = rtrim(str_replace(chr(92), '/', $config->paths->cache), '/');
+$exCases = array(
+	'plain' => array("$exCache/StaticPages/gen", true),
+	'./' => array("$exCache/./StaticPages/gen", true),
+	'..' => array("$exCache/x/../StaticPages/gen", true),
+	'//' => array("$exCache//StaticPages//gen", true),
+	'a sibling sharing the prefix' => array("$exCache-other/gen", false),
+	'out by ..' => array("$exCache/../elsewhere/gen", false),
+	'the site root' => array("$tmpRoot/./sp-src/x.php", false),
+);
+if(DIRECTORY_SEPARATOR === chr(92)) $exCases['letter case (Windows)'] = array(strtoupper($exCache) . '/StaticPages/gen', true);
+$exGot = array();
+$exWant = array();
+foreach($exCases as $exLabel => $exCase) {
+	$exGot[$exLabel] = $exTr->isExcludedFromTracking($exCase[0], '');
+	$exWant[$exLabel] = $exCase[1];
+}
+$exSep = DIRECTORY_SEPARATOR;
+check('isExcludedFromTracking(): the cache dir under ./, .., doubled slashes' . ($exSep === chr(92) ? ' and other letter case' : '') . ' is excluded, a sibling sharing its prefix and a path leaving it by .. are not; lexicalPath() resolves them', $exGot === $exWant && $exTr->lexicalPath('a/./b//c/../d') === "a{$exSep}b{$exSep}d" && $exTr->lexicalPath('/../a') === "{$exSep}a" && $exTr->lexicalPath('../a') === "..{$exSep}a", json_encode($exGot));
 //a hash file is replaced whole, through a temporary file; a new hash that can not be stored is
 //logged, and the change still deletes everything (0.13.1)
 $kTracked = $sp->get('trackedPaths');

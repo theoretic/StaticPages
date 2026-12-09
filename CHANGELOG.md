@@ -22,6 +22,11 @@ The medium findings of the 0.13.0 audit. No setting, table or config key changes
 - **A write from a CLI run did not say that no check request was made.** The result, the log
   line and the notice kept for a superuser now say so. A deploy script can set
   `htaccess()->fetch` to have one made.
+- **A tracked pattern spelled another way hashed the module's own files.** The cache, log,
+  session and temp dirs were left out of tracking by a plain prefix compare: `./site/**/*`, a
+  `..` in the pattern, or `Site/**/*` on Windows walked them under another spelling, hashed the
+  generation stamp and `expire.next`, and every check wiped every file. Paths are now compared
+  with `.`, `..` and doubled separators resolved, letter case aside on Windows.
 
 ## 0.13.1 (2026-12-09)
 

@@ -318,15 +318,16 @@ class StaticPagesTracker extends Wire {
 		//and index.txt only while "Cache XML and plain text responses" is on
 		if( in_array( basename($path), $this->sp->scanFileNames(), true ) ) return true;
 
-		$path = $this->sp->normalizePath($path);
+		//compared as written out plainly: a pattern spelled ./site/** or Site/** (Windows) walks
+		//the same dirs under another spelling, and must not hash the module's own stamp files
+		$path = $this->lexicalPath($path);
 
 		//nor is anything below the base directory in use: the marker, copies, root file copies.
 		//A marker left behind after the setting is cleared or changed is hashed again, one
 		//"Tracked path changed" wipe [decided by user, Q37 (a)]
 		if( $staticPrefix === null ) $staticPrefix = $this->staticDirPrefix();
 		if( $staticPrefix !== '' ){
-			$head = substr( $path, 0, strlen($staticPrefix) );
-			if( DIRECTORY_SEPARATOR === '\\' ? strcasecmp($head, $staticPrefix) === 0 : $head === $staticPrefix ) return true;
+			if( $this->underDir( $path, $staticPrefix ) ) return true;
 		}
 
 		$paths = $this->wire()->config->paths;
@@ -334,11 +335,41 @@ class StaticPagesTracker extends Wire {
 		foreach( array('cache', 'logs', 'sessions', 'tmp') as $key ){
 			$dir = (string) $paths->$key;
 			if( !strlen($dir) ) continue;
-			$dir = rtrim( $this->sp->normalizePath($dir), DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
-			if( strpos($path, $dir) === 0 ) return true;
+			if( $this->underDir( $path, $dir ) ) return true;
 		}
 
 		return false;
+	}
+
+	public function lexicalPath($path){
+		//native separators, no doubled one, no . segment, each .. taken with the segment before
+		//it; no file system access, links stay as they are
+		$path = $this->sp->normalizePath( (string) $path );
+		$sep = DIRECTORY_SEPARATOR;
+		$lead = '';
+		if( preg_match( '#^([A-Za-z]:)?[\\\\/]+#', $path, $m ) ){
+			$lead = ( isset($m[1]) ? $m[1] : '' ) . $sep;
+			$path = substr( $path, strlen($m[0]) );
+		}
+		$out = array();
+		foreach( explode( $sep, $path ) as $segment ){
+			if( $segment === '' || $segment === '.' ) continue;
+			if( $segment === '..' && count($out) && end($out) !== '..' ){
+				array_pop($out);
+				continue;
+			}
+			if( $segment === '..' && $lead !== '' ) continue;
+			$out[] = $segment;
+		}
+		return $lead . implode( $sep, $out );
+	}
+
+	public function underDir($path, $dir){
+		//whether the lexical $path is $dir or below it; letter case aside on Windows
+		$dir = rtrim( $this->lexicalPath($dir), DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
+		$path = rtrim( $path, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
+		$head = substr( $path, 0, strlen($dir) );
+		return DIRECTORY_SEPARATOR === '\\' ? strcasecmp( $head, $dir ) === 0 : $head === $dir;
 	}
 
 	public function ownRootFiles(){
