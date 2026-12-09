@@ -1053,9 +1053,11 @@ module takes the prefixes off again and gives the hand-written rules back byte f
 Before every write the file is copied to `.htaccess.sp-<YmdHis>.bak` next to it. The five newest
 backups are kept; ProcessWire's `.htaccess` denies every file name that starts with a dot. The new
 text is written to a temporary file and renamed over the old one, then read back. When the write
-happens in a web request, one request for the site's home page follows; a 5xx answer puts the
-backup back. A file that no longer parses is caught by that request, but a rule that answers
-wrongly is not. A CLI run makes no such request, since the host it would ask may not be this
+happens in a web request, one request for the site's home page follows; a 500 answer puts the
+backup back (a 502, 503 or 504 does not, it comes from elsewhere). A file that no longer parses
+is caught by that request, but a rule that answers wrongly is not. A file another user owns is
+written in place rather than renamed over, so that it keeps its owner; backups get the file's
+permissions. A CLI run makes no such request, since the host it would ask may not be this
 server: its log line and the notice kept for a superuser say so (`No check request was made`).
 A deploy script that knows the URL to ask can set one before the check:
 

@@ -14,6 +14,18 @@ The low-risk findings of the 0.13.0 audit. No setting, table or config key chang
   (`StaticPages.manifest.<pid>.wipe`) and the files it names. The next manifest wipe takes such
   a file along when it is older than an hour, and logs it.
 - `insideRoot()` resolves the static root once per request instead of once per file.
+- **A 503 maintenance page put back a good block.** The check request after a write rolled back
+  on any 5xx. Only 500, the answer to a file Apache cannot read, does now; a 502, 503 or 504 is
+  logged and the new file stays. After a 500 the site is asked once more with the old file: a 500
+  then as well is said to come from elsewhere in the message.
+- **A write handed the `.htaccess` to the user PHP runs as.** The new text was renamed over the
+  file. A file another user owns (POSIX) is now written in place, under a lock, so its owner
+  keeps it; the backup and the read-back cover a write cut short.
+- **Backups got the umask's permissions**, possibly wider than the file's: they now get the
+  file's.
+- **A line continued by a trailing backslash** right above the place of the block would have
+  joined the block's first line: the write is refused with the line named. Replace is refused
+  for hand-written rules holding such a line, which the heuristic reads line by line.
 
 ## 0.13.2 (2026-12-09)
 

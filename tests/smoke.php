@@ -1314,8 +1314,56 @@ $h->fetch = null;
 check('htaccess write: no temporary file is left after a check request answered 500, 200, or none', $results['500'][2] === array() && $results['200'][2] === array() && $results['throwing'][2] === array(), json_encode(array_column($results, 2)));
 list($r, $bytes) = $results['500'];
 check('htaccess write: a check request answered 500 puts the backup back, and the result says so', !$r['ok'] && $r['done'] === 'restored' && $r['restored'] && $r['fetch'] === 500 && $bytes === $stock && strpos($r['message'], 'answered 500') !== false && strpos($r['message'], 'was put back') !== false && strpos(logText($tmp), 'put back from') !== false, $r['message']);
-check('htaccess write: a check request answered 200 keeps the new file; one that throws keeps it too and is logged', $results['200'][0]['ok'] && $results['200'][0]['fetch'] === 200 && $results['200'][1] === $withBlock && $results['throwing'][0]['ok'] && $results['throwing'][0]['fetch'] === 0 && $results['throwing'][1] === $withBlock && strpos(logText($tmp), 'got no answer') !== false && count($asked) === 3 && $asked[0] === (string) $config->urls->httpRoot, json_encode(array($results['throwing'][0]['message'], $asked)));
+check('htaccess write: a check request answered 200 keeps the new file; one that throws keeps it too and is logged', $results['200'][0]['ok'] && $results['200'][0]['fetch'] === 200 && $results['200'][1] === $withBlock && $results['throwing'][0]['ok'] && $results['throwing'][0]['fetch'] === 0 && $results['throwing'][1] === $withBlock && strpos(logText($tmp), 'got no answer') !== false && count($asked) === 4 && $asked[0] === (string) $config->urls->httpRoot, json_encode(array($results['throwing'][0]['message'], $asked)));
+check('htaccess write: a 500 that the old file gets as well is said to come from elsewhere (one more request), the old file stays', strpos($results['500'][0]['message'], 'answers 500 with the old file as well') !== false && $results['500'][1] === $stock, $results['500'][0]['message']);
 
+//only 500 is the answer to a file Apache cannot read: 502, 503, 504 keep the new file (0.13.3)
+$wcSeen = array();
+foreach(array(503, 502) as $wcCode) {
+	htPut($htFile, $stock);
+	$h->fetch = fn($url) => $wcCode;
+	$wcLog = logText($tmp);
+	$r = $h->write();
+	$wcSeen[$wcCode] = array($r['done'], file_get_contents($htFile) === $withBlock, strpos(substr(logText($tmp), strlen($wcLog)), "got $wcCode, not the answer to a file Apache cannot read") !== false);
+	htClean($tmpRoot);
+}
+$wcN = 0;
+htPut($htFile, $stock);
+$h->fetch = function($url) use (&$wcN) { return ++$wcN === 1 ? 500 : 200; };
+$r = $h->write();
+$wcSeen['500 then 200'] = array($r['done'], file_get_contents($htFile) === $stock, strpos($r['message'], 'old file as well') === false && $wcN === 2);
+$h->fetch = null;
+htClean($tmpRoot);
+check('htaccess write: a 503 or 502 keeps the new file and is logged; a 500 the old file does not get puts the backup back without a word about elsewhere', $wcSeen === array(503 => array('written', true, true), 502 => array('written', true, true), '500 then 200' => array('restored', true, true)), json_encode($wcSeen));
+
+//backups get the file's permissions; a file written in place keeps its owner (0.13.3)
+htPut($htFile, $stock);
+@chmod($htFile, 0640);
+clearstatcache();
+$wpPerms = fileperms($htFile) & 0777;
+$h->inPlace = true;
+$r = $h->write();
+$h->inPlace = null;
+$wpBk = htBackups($tmpRoot);
+clearstatcache();
+check('htaccess write in place (the file of another owner): written, read back, no temporary file; the backup has the file\'s permissions', $r['done'] === 'written' && file_get_contents($htFile) === $withBlock && htTmp($tmpRoot) === array() && count($wpBk) === 1 && (fileperms("$tmpRoot/{$wpBk[0]}") & 0777) === $wpPerms, json_encode(array($r['done'], $r['message'], decoct($wpPerms), $wpBk ? decoct(fileperms("$tmpRoot/{$wpBk[0]}") & 0777) : null)));
+@chmod($htFile, 0644);
+htClean($tmpRoot);
+
+//a line ending in a backslash above the block's place, or in hand-written rules for Replace (0.13.3)
+htPut($htFile, htInsert($stock, '# PW-PAGENAME', array('  # a note \\')));
+$r = $h->write();
+$bsAbove = array($r['done'], strpos($r['message'], 'ends with a backslash, so Apache would join') !== false, file_get_contents($htFile) === htInsert($stock, '# PW-PAGENAME', array('  # a note \\')));
+htClean($tmpRoot);
+$bsHand = $readme;
+$bsHand[2] = rtrim($bsHand[2]) . ' \\';
+list($bsFixture) = htHand($stock, '# PW-PAGENAME', $bsHand);
+htPut($htFile, $bsFixture);
+$bsStatus = $h->status();
+$r = $h->write(false, true);
+$bsReplace = array($bsStatus['state'], $r['done'], strpos($r['message'], 'continuing a directive on the next line') !== false, file_get_contents($htFile) === $bsFixture);
+htClean($tmpRoot);
+check('htaccess: a line ending in a backslash right above the place of the block refuses the write; one in hand-written rules refuses Replace; the file unchanged', $bsAbove === array('refused', true, true) && $bsReplace === array('candidate', 'refused', true, true), json_encode(array($bsAbove, $bsReplace)));
 //a re-read that is not what was meant puts the backup back
 htPut($htFile, $stock);
 $h->reread = function(array $status) { $status['state'] = 'outdated'; return $status; };

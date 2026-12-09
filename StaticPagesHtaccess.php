@@ -161,6 +161,9 @@ class StaticPagesHtaccess extends Wire {
 	public $fetch = null;
 	public $reread = null;
 
+	/** @var bool|null Test seam: true writes in place, false renames, null asks the owner #pw-internal */
+	public $inPlace = null;
+
 	/**
 	 * Test seam of rootRoute(): a callable($name, $path) answering whether the generated block
 	 * holds the route of that root file line, asked in place of the generator; null: the
@@ -1253,14 +1256,23 @@ class StaticPagesHtaccess extends Wire {
 			$after = $reread( $after, $afterBytes );
 		}
 		$why = $this->verify( $mode, $after, $afterBytes, $text );
+		$fetched = false;
 		if( $why === '' ){
 			$code = $this->loopback();
 			$result['fetch'] = $code;
-			if( $code >= 500 && $code <= 599 ) $why = "the site's root URL answered $code";
+			$fetched = $code === 500;
+			//a file Apache cannot read answers 500; a 502, 503 (maintenance) or 504 comes from
+			//elsewhere and keeps the new file
+			if( $code === 500 ) $why = "the site's root URL answered $code";
+			else if( $code > 500 && $code <= 599 ) $this->sp->logDrain( "htaccess: the check request for the site's root URL got $code, not the answer to a file Apache cannot read, the new $path stays" );
 			else if( $code === 0 ) $this->sp->logDrain( "htaccess: the check request for the site's root URL got no answer, the new $path stays" );
 		}
 		if( $why !== '' ){
 			$back = $this->replaceFile( $path, $bytes ) && @file_get_contents($path) === $bytes;
+			//asked once more with the old file: a 500 then as well comes from elsewhere. The old
+			//file stays all the same, the message says so
+			$elsewhere = $back && $fetched && $this->loopback() === 500;
+			if( $elsewhere ) $why .= ', and answers 500 with the old file as well: the cause is likely elsewhere: once the site answers, a save of the module settings writes the block again';
 			$result['restored'] = $back;
 			$result['done'] = 'restored';
 			$result['message'] = $back
@@ -1361,6 +1373,14 @@ class StaticPagesHtaccess extends Wire {
 					continue;
 				}
 
+				//a directive continued over lines by a trailing backslash: the heuristic reads
+				//lines one by one, so what such a group holds is not certain
+				for( $n = $group['start']; $n <= $group['end'] && isset( $lines[$n] ); $n++ ){
+					if( !$this->continued( $lines[$n]['text'] ) ) continue;
+					$plan['refuse'] = "Nothing was written: line $n of the hand-written rules on lines $span ends with a backslash, continuing a directive on the next line, which Replace does not handle. Join those lines by hand, or choose Keep.";
+					return $plan;
+				}
+
 				//a hand DirectoryIndex naming the copy first: prefixed, and the stock line
 				//written right after it, else Apache's default would never offer index.php
 				if( $group['signatures'] === array('S3') ){
@@ -1445,6 +1465,14 @@ class StaticPagesHtaccess extends Wire {
 			return $plan;
 		}
 
+		//a line ending in a backslash right above the block: Apache would join the block's first
+		//line to it
+		$joined = $this->continuedAboveBlock($text);
+		if( $joined ){
+			$plan['refuse'] = "Nothing was written: line $joined, right above the place of the StaticPages block, ends with a backslash, so Apache would join the block's first line to it. Change that line by hand.";
+			return $plan;
+		}
+
 		//a condition left standing right above the block would join the block's first rule
 		$dangling = $this->conditionAboveBlock($text);
 		if( $dangling ){
@@ -1524,6 +1552,20 @@ class StaticPagesHtaccess extends Wire {
 		return 'the file read back is ' . $after['state'] . ', not current';
 	}
 
+	protected function continued($text) {
+		//a line Apache continues on the next one: its last character a backslash, comments too
+		return substr( rtrim( (string) $text, " \t" ), -1 ) === '\\';
+	}
+
+	protected function continuedAboveBlock($text) {
+		//the line right above the block's first line when it ends with a backslash, or 0
+		$lines = $this->lines($text);
+		foreach( $lines as $n => $line ) if( trim( $line['text'] ) === self::markerBegin ){
+			return $n > 1 && $this->continued( $lines[$n - 1]['text'] ) ? $n - 1 : 0;
+		}
+		return 0;
+	}
+
 	protected function conditionAboveBlock($text) {
 		//the line of an active RewriteCond that no RewriteRule stands between and the block's
 		//first line, or 0
@@ -1588,6 +1630,9 @@ class StaticPagesHtaccess extends Wire {
 			if( !$handle ) return '';
 			$ok = @fwrite( $handle, $bytes ) === strlen($bytes);
 			@fclose($handle);
+			//the original's permissions, not the umask's: a file kept private stays private
+			$perms = @fileperms($path);
+			if( $ok && $perms !== false ) @chmod( $backup, $perms & 0777 );
 			if( $ok ) return $backup;
 			@unlink($backup);
 			return '';
@@ -1625,7 +1670,10 @@ class StaticPagesHtaccess extends Wire {
 	}
 
 	protected function replaceFile($path, $bytes) {
-		//a temporary file in the same dir with the original's permissions, renamed over it
+		//a temporary file in the same dir with the original's permissions, renamed over it. A
+		//file another user owns is written in place instead: a rename would hand it to the
+		//user PHP runs as, and its owner could no longer edit it
+		if( $this->inPlace ?? ( function_exists('posix_geteuid') && is_file($path) && @fileowner($path) !== posix_geteuid() ) ) return $this->writeInPlace( $path, $bytes );
 		$tmp = $path . '.sp-' . getmypid() . '-' . bin2hex( random_bytes(4) ) . '.tmp';
 		try {
 			if( @file_put_contents( $tmp, $bytes ) !== strlen($bytes) ) return false;
@@ -1636,6 +1684,30 @@ class StaticPagesHtaccess extends Wire {
 		finally {
 			clearstatcache();
 			if( file_exists($tmp) ) @unlink($tmp);
+		}
+	}
+
+	protected function writeInPlace($path, $bytes) {
+		//truncated and written under an exclusive lock, owner and permissions kept. Not atomic:
+		//the read-back and the backup cover a write cut short
+		$fh = @fopen( $path, 'r+' );
+		if( !$fh ) return false;
+		try {
+			@flock( $fh, LOCK_EX );
+			if( !ftruncate( $fh, 0 ) ) return false;
+			rewind($fh);
+			$written = 0;
+			while( $written < strlen($bytes) ){
+				$n = fwrite( $fh, substr( $bytes, $written ) );
+				if( !$n ) return false;
+				$written += $n;
+			}
+			return fflush($fh);
+		}
+		finally {
+			@flock( $fh, LOCK_UN );
+			fclose($fh);
+			clearstatcache();
 		}
 	}
 
