@@ -3053,6 +3053,57 @@ $sp->drain();
 if(!$kSeen['read-only']) $kSeen = array('read-only' => 'a read-only file is replaced here, not checked');
 check('tracker: a hash file is written through a temporary file; a new hash that can not be stored is logged, the change queues modeAll all the same', !in_array(false, $kSeen, true), json_encode($kSeen));
 
+//glob: ? is one character, UTF-8 too; [abc], [a-c], [!abc] classes, never a slash; an unclosed [
+//is itself (0.13.3)
+$gTr = $sp->tracker();
+$gCases = array(
+	array('a/?.txt', 'a/x.txt', true), array('a/?.txt', "a/\xc3\xa9.txt", true), array('a/?.txt', 'a/ab.txt', false), array('a/?.txt', 'a//.txt', false),
+	array('[ab].txt', 'a.txt', true), array('[ab].txt', 'c.txt', false), array('[!ab].txt', 'c.txt', true), array('[!ab].txt', 'a.txt', false),
+	array('[^ab].txt', 'c.txt', true), array('x[a-c]', 'xb', true), array('x[a-c]', 'xd', false), array('x[a-c]', 'x-', false),
+	array('a[/]b', 'a/b', false), array('a[!x]b', 'a/b', false), array('a[b', 'a[b', true), array('[]]x', ']x', true),
+);
+$gBad = array();
+foreach($gCases as $gCase) if((bool) preg_match($gTr->globToRegex($gCase[0]), $gCase[1]) !== $gCase[2]) $gBad[] = $gCase;
+check('globToRegex(): ? matches one character (a UTF-8 one too), classes [ab] [a-c] [!ab] [^ab] match as fnmatch, never a slash, an unclosed [ is literal', !count($gBad), json_encode($gBad));
+
+//a check stamp dated in the future counts as passed (0.13.3)
+$fsDir = $sp->trackedHashDir();
+touch($fsDir . 'sp-future.stamp', time() + 3600);
+clearstatcache();
+$fsPassed = $sp->tracker()->trackingIntervalPassed($fsDir, 'sp-future.stamp', 60);
+$fsAgain = $sp->tracker()->trackingIntervalPassed($fsDir, 'sp-future.stamp', 60);
+@unlink($fsDir . 'sp-future.stamp');
+check('trackingIntervalPassed(): a stamp dated an hour ahead counts as passed and is set to now', $fsPassed === true && $fsAgain === false);
+
+//a plain path keeps one hash file whether it names a dir or nothing; 0.13.2's file under the
+//expanded pattern is read once and replaced (0.13.3)
+$idTracked = $sp->get('trackedPaths');
+$sp->set('trackedPaths', 'sp-idn');
+$idKey = $fsDir . md5('sp-idn') . '.hash';
+$idOld = $fsDir . md5('sp-idn/**/*') . '.hash';
+@unlink($idKey);
+@unlink($idOld);
+rrmdir("$tmpRoot/sp-idn");
+$sp->checkTrackedPaths(true);
+$idSeen = array('seeded' => is_file($idKey));
+@mkdir("$tmpRoot/sp-idn", 0777, true);
+file_put_contents("$tmpRoot/sp-idn/a.php", 'a');
+$idMax = queueMaxId($sp);
+$sp->checkTrackedPaths(true);
+$idSeen['the dir appearing is a change'] = count(array_filter(queueRowsAfter($sp, $idMax), fn($r) => (int) $r['mode'] === (int) StaticPages::modeAll)) === 1;
+$idSeen['same file'] = is_file($idKey) && !is_file($idOld) && $sp->tracker()->identityOf('sp-idn/**/*') === 'sp-idn';
+$sp->drain();
+//a 0.13.2 hash file: under the expanded pattern, holding the current hash
+@unlink($idKey);
+$sp->tracker()->writeHashFile($idOld, 'sp-idn/**/*', $sp->tracker()->hashPattern('sp-idn/**/*'));
+$idMax = queueMaxId($sp);
+$sp->checkTrackedPaths(true);
+$idSeen['0.13.2 file taken over, no change'] = !count(queueRowsAfter($sp, $idMax)) && is_file($idKey) && !is_file($idOld);
+@unlink($idKey);
+rrmdir("$tmpRoot/sp-idn");
+$sp->set('trackedPaths', $idTracked);
+$sp->drain();
+check('a tracked plain path keeps one hash file (the line as typed): its dir appearing is a change, and a hash file 0.13.2 wrote under the expanded pattern is taken over without a wipe', !in_array(false, $idSeen, true), json_encode($idSeen));
 //a tracked pattern covering the web root (*.txt) counts neither the recorded copy /robots.txt nor
 //the backup /.robots.txt: a save deleting the copy and a render writing another leave its hash
 //alone; a hand-made .txt beside them still counts (N1.4)

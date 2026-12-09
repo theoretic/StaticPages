@@ -37,6 +37,16 @@ The low-risk findings of the 0.13.0 audit. No setting, table or config key chang
   quarter of that time during the delete, and after each step.
 - `staticBaseDir()` keeps its answer per request while the path stays the same kind of thing (no
   file, dir, link): it was resolved again for every file a wipe deleted.
+- **Tracked paths:**
+  - a check stamp dated in the future (a clock set back, a copied cache dir) held every check
+    back until that time; it now counts as passed;
+  - a line naming a directory was stored under another hash file when the directory was missing,
+    so its return was taken for a new line, seeded and never a change. A plain path now keeps one
+    hash file, named by the line as typed; the file 0.13.2 wrote under the expanded pattern is
+    taken over without a wipe;
+  - `?` matched one byte, not one character of a UTF-8 name, and `[...]` was taken literally:
+    `?` now matches one character, and `[abc]`, `[a-c]`, `[!abc]` are classes, never a slash;
+  - the recorded root files are read once per check instead of once per pattern.
 
 ## 0.13.2 (2026-12-09)
 

@@ -20,6 +20,9 @@ class StaticPagesTracker extends Wire {
 	/** @var StaticPages */
 	protected $sp;
 
+	//pattern => the line as typed, for a plain path, see trackedPathsArray() and identityOf()
+	protected $identity = array();
+
 	public function __construct(StaticPages $sp) {
 		parent::__construct();
 		$this->sp = $sp;
@@ -65,8 +68,17 @@ class StaticPagesTracker extends Wire {
 	protected function compareHashes(array $patterns, $hashDir, $front){
 		//the walk of checkTrackedPaths() and checkFrontend(): a changed hash queues modeAll
 
-		//lines the operator removed or edited would leave their hash file behind forever
-		$this->pruneHashFiles($patterns, $hashDir);
+		//lines the operator removed or edited would leave their hash file behind forever. A plain
+		//path's file under its pattern, as 0.13.2 and before named it, is kept until read once
+		$keys = array();
+		foreach( $patterns as $pattern ){
+			$keys[] = $this->identityOf($pattern);
+			if( $this->identityOf($pattern) !== $pattern && !is_file( $hashDir . md5( $this->identityOf($pattern) ) . '.hash' ) ) $keys[] = $pattern;
+		}
+		$this->pruneHashFiles($keys, $hashDir);
+
+		//the root files the module keeps: one index query per check, not one per pattern
+		$ownFiles = $this->ownRootFiles();
 
 		$changed = array();
 		//hash file => array(pattern, the hash it held), to put back when nothing could be queued
@@ -76,9 +88,21 @@ class StaticPagesTracker extends Wire {
 
 		foreach( $patterns as $pattern ){
 
-			$hash = $this->hashPattern($pattern);
-			$hashFile = $hashDir . md5($pattern) . '.hash';
+			$hash = $this->hashPattern($pattern, $ownFiles);
+			$hashFile = $hashDir . md5( $this->identityOf($pattern) ) . '.hash';
 			$stored = $this->readHashFile($hashFile);
+			$old = null;
+			if( $stored === null && $this->identityOf($pattern) !== $pattern ){
+				$old = $hashDir . md5($pattern) . '.hash';
+				$stored = $this->readHashFile($old);
+				//stored under the line as typed from now on, changed or not; the old file goes
+				//once the new one is there
+				if( $stored !== null && $stored === $hash ){
+					if( $this->writeHashFile($hashFile, $pattern, $hash) ) @unlink($old);
+					continue;
+				}
+				if( $stored === null ) $old = null;
+			}
 
 			//first run, module upgrade, freshly added line, or a hash file that got lost or
 			//damaged: seed it and wipe nothing. Every install would otherwise wipe once for no
@@ -90,7 +114,10 @@ class StaticPagesTracker extends Wire {
 
 			if( $stored === $hash ) continue;
 
-			if( $this->writeHashFile($hashFile, $pattern, $hash) ) $written[$hashFile] = array($pattern, $stored);
+			if( $this->writeHashFile($hashFile, $pattern, $hash) ){
+				$written[$hashFile] = array($pattern, $stored);
+				if( $old !== null ) @unlink($old);
+			}
 			else $unstored[] = $pattern;
 			$changed[] = $pattern;
 		}
@@ -118,6 +145,12 @@ class StaticPagesTracker extends Wire {
 		}
 	}
 
+	public function identityOf($pattern){
+		//what names a pattern's hash file: the line as typed for a plain path, see
+		//trackedPathsArray(), the pattern otherwise
+		return isset( $this->identity[$pattern] ) ? $this->identity[$pattern] : $pattern;
+	}
+
 	public function trackingIntervalPassed($hashDir, $stampName = 'check.stamp', $interval = StaticPages::trackingInterval){
 		//one stat instead of a walk over every tracked file: the admin fires a lot of ajax
 		//(page tree, autocomplete, inline edits) and every one of those requests would
@@ -131,7 +164,10 @@ class StaticPagesTracker extends Wire {
 
 		$stamp = $hashDir . $stampName;
 
-		if( is_file($stamp) && time() - (int) @filemtime($stamp) < $interval ) return false;
+		//a stamp dated in the future (a clock set back, a copied cache dir) counts as passed: it
+		//would hold every check back until that time
+		$age = is_file($stamp) ? time() - (int) @filemtime($stamp) : null;
+		if( $age !== null && $age >= 0 && $age < $interval ) return false;
 
 		@touch($stamp);
 
@@ -139,7 +175,7 @@ class StaticPagesTracker extends Wire {
 	}
 
 	public function trackedPathsArray(){
-		//validated, normalised, deduplicated spec lines
+		//validated, normalised, deduplicated spec lines; identityOf() names each one's hash file
 
 		$patterns = array();
 
@@ -168,8 +204,13 @@ class StaticPagesTracker extends Wire {
 			if( substr($line, -1) === '/' )
 				$line = rtrim($line, '/') . '/**/*';
 
-			else if( strpbrk($line, '*?') === false && is_dir( $this->sp->normalizePath( $this->sp->rootPath() . '/' . $line ) ) )
-				$line .= '/**/*';
+			else if( strpbrk($line, '*?[') === false ){
+				//a plain path keeps the hash file of the line as typed, whether it names a dir now
+				//or not: a dir that goes away and comes back is a change, not a new line
+				$key = $line;
+				if( is_dir( $this->sp->normalizePath( $this->sp->rootPath() . '/' . $line ) ) ) $line .= '/**/*';
+				if( !isset( $this->identity[$line] ) ) $this->identity[$line] = $key;
+			}
 
 			$patterns[] = $line;
 		}
@@ -213,9 +254,29 @@ class StaticPagesTracker extends Wire {
 				continue;
 			}
 
+			//one character, not one byte: a UTF-8 sequence counts once
 			if( $char === '?' ){
-				$out .= '[^/]';
+				$out .= '(?:[^/\x80-\xff]|[\xc0-\xff][\x80-\xbf]*)';
 				continue;
+			}
+
+			//a class, [abc], [a-z], [!abc] or [^abc]; never a slash. Without its closing ] it is
+			//the character itself. Bytes: a class of non-ASCII characters is not supported
+			if( $char === '[' ){
+				$j = $i + 1;
+				$negate = $j < $len && ( $pattern[$j] === '!' || $pattern[$j] === '^' );
+				if( $negate ) $j++;
+				$start = $j;
+				if( $j < $len && $pattern[$j] === ']' ) $j++;
+				while( $j < $len && $pattern[$j] !== ']' ) $j++;
+				if( $j < $len && $j > $start ){
+					$body = '';
+					foreach( str_split( substr( $pattern, $start, $j - $start ) ) as $k => $c )
+						$body .= $c === '-' && $k > 0 && $k < $j - $start - 1 ? '-' : preg_quote( $c, '#' );
+					$out .= $negate ? '[^/' . $body . ']' : '(?!/)[' . $body . ']';
+					$i = $j;
+					continue;
+				}
 			}
 
 			$out .= preg_quote( $char, '#' );
@@ -237,7 +298,7 @@ class StaticPagesTracker extends Wire {
 		$base = array();
 		foreach( $segments as $segment ){
 			if( $segment === '' ) continue;
-			if( strpbrk($segment, '*?') !== false ) break;
+			if( strpbrk($segment, '*?[') !== false ) break;
 			$base[] = $segment;
 		}
 
@@ -256,7 +317,7 @@ class StaticPagesTracker extends Wire {
 		//a ** anywhere spans dirs, the last segment's (site/assets/js/**) as well
 		$recursive = strpos($pattern, '**') !== false;
 		foreach( $segments as $segment ){
-			if( strpbrk($segment, '*?') === false ) continue;
+			if( strpbrk($segment, '*?[') === false ) continue;
 			$recursive = true;
 			break;
 		}
@@ -398,7 +459,7 @@ class StaticPagesTracker extends Wire {
 		return DIRECTORY_SEPARATOR === '\\' ? strtolower($path) : $path;
 	}
 
-	public function hashPattern($pattern){
+	public function hashPattern($pattern, ?array $ownFiles = null){
 		//md5 over "relative path|mtime|size" of every matching file, sorted so the order the
 		//filesystem hands entries back in can not change the result. Paths are joined with
 		//forward slashes so the same tree hashes identically on Windows and on Linux
@@ -417,7 +478,7 @@ class StaticPagesTracker extends Wire {
 
 		//asked once per pattern, not once per file
 		$staticPrefix = $this->staticDirPrefix();
-		$ownFiles = $this->ownRootFiles();
+		if( $ownFiles === null ) $ownFiles = $this->ownRootFiles();
 
 		foreach( $this->trackedPathWalk($baseDir, $pattern, $base) as $path ){
 
