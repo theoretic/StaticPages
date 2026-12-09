@@ -45,6 +45,11 @@ Fixes from an audit of 0.13.0. No setting, table or config key changes.
   recorded as one without limits (`any`, or `*/n:name` with *Narrow finds* checked), unless the
   same selector limits it to a template, parent or ancestor. `id=` and a `path=` that found its
   page stay specific.
+- **A CSRF token holding `/`, written without quotes, kept its tail in the copy**
+  (`value=ab/cd.ef` became `value=""/cd.ef`): an unquoted value ended at the first `/`. It now
+  runs to a blank or `>`, leaving out only a `/` right before it, so a closing `/>` is kept.
+- **PHP 8.4 deprecation notices**: `tablesFailed()`, `cookieSkip()` and `headerSkip()` declared
+  a typed parameter with a `null` default and no `?`.
 
 ## 0.13.0 (2026-11-24)
 
