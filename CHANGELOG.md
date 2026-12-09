@@ -47,6 +47,9 @@ The low-risk findings of the 0.13.0 audit. No setting, table or config key chang
   - `?` matched one byte, not one character of a UTF-8 name, and `[...]` was taken literally:
     `?` now matches one character, and `[abc]`, `[a-c]`, `[!abc]` are classes, never a slash;
   - the recorded root files are read once per check instead of once per pattern.
+- **A CSRF token written with blanks around `=`** (`value = "tok"`) was left in the copy, in a
+  tag the CSRF token tags matched. The value is now emptied whatever the blanks; the default
+  patterns, which pick the tags, are unchanged.
 
 ## 0.13.2 (2026-12-09)
 

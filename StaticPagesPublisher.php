@@ -112,7 +112,7 @@ class StaticPagesPublisher extends Wire {
 		//left out of it, as before. A '/' inside the value is part of it: ProcessWire tokens
 		//hold '/', and stopping at the first one left the token's tail in the copy
 		$tag = preg_replace(
-			'/(?<![\w-])(content)=(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s>]*)/i',
+			'/(?<![\w-])(content)\s*=\s*(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s>]*)/i',
 			'$1=""',
 			$tag
 			);
@@ -120,7 +120,7 @@ class StaticPagesPublisher extends Wire {
 
 		$attributes = stripos( ltrim($tag), '<input' ) === 0 ? 'value|name' : 'value';
 		return preg_replace(
-			'/(?<![\w-])(' . $attributes . ')=(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s>]*?(?=\/?(?:>|\s|$)))/i',
+			'/(?<![\w-])(' . $attributes . ')\s*=\s*(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s>]*?(?=\/?(?:>|\s|$)))/i',
 			'$1=""',
 			$tag
 			);

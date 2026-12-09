@@ -274,7 +274,16 @@ $slashed = array(
 $slashOk = 0;
 foreach($slashed as $in => $want) if($sp->stripCsrf($in) === $want) $slashOk++;
 check('stripCsrf: an unquoted token holding / is emptied whole, a closing /> kept', $slashOk === count($slashed), "$slashOk of " . count($slashed));
-$sp->set('csrfPatterns', '/<input\b[^>]*\bdata-token\b[^>]*>/i');
+//blanks around = are emptied with the value, quoted or not (0.13.3)
+$spaced = array(
+	'<input type=hidden rel=csrf name = "TOKEN1" value = "v1">' => '<input type=hidden rel=csrf name="" value="">',
+	"<input type=hidden rel=csrf name =T value=\tv/1>" => '<input type=hidden rel=csrf name="" value="">',
+	'<meta name=csrf-token content = abc>' => '<meta name=csrf-token content="">',
+	'<meta name=csrf-token content= "a b">' => '<meta name=csrf-token content="">',
+);
+$spacedBad = array();
+foreach($spaced as $in => $want) if(($got = $sp->stripCsrf($in)) !== $want) $spacedBad[$in] = $got;
+check('stripCsrf: a value written with blanks around = (value = "tok") is emptied too', !count($spacedBad), json_encode($spacedBad));$sp->set('csrfPatterns', '/<input\b[^>]*\bdata-token\b[^>]*>/i');
 check('stripCsrf custom pattern', $sp->stripCsrf('<input data-token name=a value=b><meta name=csrf-token content=x>') === '<input data-token name="" value=""><meta name=csrf-token content=x>', $sp->stripCsrf('<input data-token name=a value=b><meta name=csrf-token content=x>'));
 $sp->set('csrfPatterns', "/<input\\b[^>]*>/i\n/(unclosed/");
 check('stripCsrf answers null for an invalid pattern', $sp->stripCsrf('<input value=x>') === null);
