@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.1 (unreleased)
+## 0.13.1 (2026-12-09)
 
 Fixes from an audit of 0.13.0. No setting, table or config key changes.
 
