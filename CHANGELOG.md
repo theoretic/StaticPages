@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.3 (unreleased)
+## 0.13.3 (2026-12-09)
 
 The low-risk findings of the 0.13.0 audit. No setting, table or config key changes.
 
