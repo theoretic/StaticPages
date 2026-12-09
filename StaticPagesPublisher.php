@@ -108,7 +108,9 @@ class StaticPagesPublisher extends Wire {
 	public function blankTokenAttributes($tag){
 		//<meta ... content=X> keeps its name, the marker 00-csrf.js looks for. An input's name
 		//is the token name, which changes with the session like the value. An unquoted value
-		//ends at a blank or '>', and for value and name at '/' too, as before
+		//ends at a blank or '>'; for value and name a '/' right before the '>' (or a blank) is
+		//left out of it, as before. A '/' inside the value is part of it: ProcessWire tokens
+		//hold '/', and stopping at the first one left the token's tail in the copy
 		$tag = preg_replace(
 			'/(?<![\w-])(content)=(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s>]*)/i',
 			'$1=""',
@@ -118,7 +120,7 @@ class StaticPagesPublisher extends Wire {
 
 		$attributes = stripos( ltrim($tag), '<input' ) === 0 ? 'value|name' : 'value';
 		return preg_replace(
-			'/(?<![\w-])(' . $attributes . ')=(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s>\/]*)/i',
+			'/(?<![\w-])(' . $attributes . ')=(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s>]*?(?=\/?(?:>|\s|$)))/i',
 			'$1=""',
 			$tag
 			);

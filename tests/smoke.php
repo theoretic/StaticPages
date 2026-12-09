@@ -250,6 +250,15 @@ $samples = array(
 $same = 0;
 foreach($samples as $s) if($sp->stripCsrf($s) === oldStripCsrf($s)) $same++;
 check('stripCsrf default = 0.7.1 output on ' . count($samples) . ' samples', $same === count($samples), "$same same");
+//a '/' inside an unquoted token (ProcessWire's hold one) is part of it; one before '>' is not
+$slashed = array(
+	'<input type=hidden rel=csrf name=TOKEN1 value=ab/cd.ef>' => '<input type=hidden rel=csrf name="" value="">',
+	'<input type=hidden rel=csrf name=TOKEN1 value=ab/cd/>' => '<input type=hidden rel=csrf name="" value=""/>',
+	'<input type=hidden rel=csrf value=a/b name=T/1 data-x>' => '<input type=hidden rel=csrf value="" name="" data-x>',
+);
+$slashOk = 0;
+foreach($slashed as $in => $want) if($sp->stripCsrf($in) === $want) $slashOk++;
+check('stripCsrf: an unquoted token holding / is emptied whole, a closing /> kept', $slashOk === count($slashed), "$slashOk of " . count($slashed));
 $sp->set('csrfPatterns', '/<input\b[^>]*\bdata-token\b[^>]*>/i');
 check('stripCsrf custom pattern', $sp->stripCsrf('<input data-token name=a value=b><meta name=csrf-token content=x>') === '<input data-token name="" value=""><meta name=csrf-token content=x>', $sp->stripCsrf('<input data-token name=a value=b><meta name=csrf-token content=x>'));
 $sp->set('csrfPatterns', "/<input\\b[^>]*>/i\n/(unclosed/");
