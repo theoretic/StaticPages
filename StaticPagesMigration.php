@@ -29,6 +29,14 @@ class StaticPagesMigration extends Wire {
 	/** @var StaticPages */
 	protected $sp;
 
+	/**
+	 * Test seam of run(): a callable standing in for adoptStaticFiles(), null for none
+	 *
+	 * #pw-internal
+	 *
+	 */
+	public $adopt = null;
+
 	public function __construct(StaticPages $sp) {
 		parent::__construct();
 		$this->sp = $sp;
@@ -77,15 +85,19 @@ class StaticPagesMigration extends Wire {
 
 			$new = $this->configChanges($data, $isPageCopy, $notes);
 
-			//past the Modules::saveConfig hooks: a migration is no operator's config save, and a
-			//hook reacting to the force wipe box must not see one
-			$modules->configs->saveConfig( $this->sp->className(), $new );
+			//the new values in memory first, the adoption reads them. Stored, configVersion with them,
+			//only once the adoption is done: one that dies (a time limit, a failed query) leaves the
+			//stored config as it was, and the next run starts over. Both steps are safe to repeat
 			foreach( $data as $key => $value ) if( !array_key_exists($key, $new) ) $this->sp->remove($key);
 			foreach( $new as $key => $value ) $this->sp->set($key, $value);
 
-			foreach( $notes as $note ) $this->sp->logDrain( "upgrade: $note" );
+			$adopted = is_callable($this->adopt) ? call_user_func($this->adopt) : $this->adoptStaticFiles();
 
-			$adopted = $this->adoptStaticFiles();
+			//past the Modules::saveConfig hooks: a migration is no operator's config save, and a
+			//hook reacting to the force wipe box must not see one
+			$modules->configs->saveConfig( $this->sp->className(), $new );
+
+			foreach( $notes as $note ) $this->sp->logDrain( "upgrade: $note" );
 			if( $adopted === null ) $this->sp->logDrain( 'upgrade: no index tables, static files on disk stay with the manifest and the full scan' );
 			else if( $adopted ) $this->sp->logDrain( "upgrade: $adopted static file(s) on disk nothing had recorded are in the index now, the next save removes them" );
 

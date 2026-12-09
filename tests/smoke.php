@@ -2174,6 +2174,32 @@ foreach($versions as $label => $data) {
 $new = $m->configChanges($versions['0.3.1 (odnaco)'], $isPage);
 check('a one line "site vendor wire" stays as the operator wrote it', $new['nonStaticDirs'] === 'site vendor wire');
 
+//run(): the config, configVersion with it, is stored only once the adoption is done, so an
+//adoption that dies is tried again by the next run (0.13.1)
+$mgStored = $modules->getConfig('StaticPages');
+//run() sets what it stores on the module too: the settings the checks below made are put back
+$mgMem = $sp->getArray();
+$mgOld = $mgStored;
+$mgOld['configVersion'] = StaticPages::configVersion - 1;
+$modules->configs->saveConfig('StaticPages', $mgOld);
+$sp->set('configVersion', StaticPages::configVersion - 1);
+$m->adopt = function() { throw new WireException('adoption died'); };
+$mgThrown = '';
+try { $m->run(); } catch(\Throwable $e) { $mgThrown = $e->getMessage(); }
+$mgAfterFail = (int) ($modules->getConfig('StaticPages')['configVersion'] ?? 0);
+$sp->set('configVersion', StaticPages::configVersion - 1);
+$mgPending = $m->pending();
+$mgCalls = 0;
+$m->adopt = function() use (&$mgCalls) { $mgCalls++; return 0; };
+$mgRan = $m->run();
+$mgAfterRun = (int) ($modules->getConfig('StaticPages')['configVersion'] ?? 0);
+$m->adopt = null;
+$modules->configs->saveConfig('StaticPages', $mgStored);
+foreach(array_keys($sp->getArray()) as $mgKey) if(!array_key_exists($mgKey, $mgMem)) $sp->remove($mgKey);
+foreach($mgMem as $mgKey => $mgValue) $sp->set($mgKey, $mgValue);
+$sp->set('configVersion', StaticPages::configVersion);
+check('migration: an adoption that dies leaves configVersion stored as it was, still pending; the next run adopts and stores it', count($mgStored) > 3 && $mgThrown === 'adoption died' && $mgAfterFail === StaticPages::configVersion - 1 && $mgPending && $mgRan === true && $mgCalls === 1 && $mgAfterRun === StaticPages::configVersion, json_encode(array($mgThrown, $mgAfterFail, $mgPending, $mgRan, $mgCalls, $mgAfterRun)));
+
 //files an older version left on disk, unknown to the index
 rrmdir("$tmpRoot$Pdir");
 @mkdir("$tmpRoot$Pdir/old", 0777, true);

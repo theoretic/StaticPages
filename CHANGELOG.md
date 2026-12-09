@@ -25,6 +25,11 @@ Fixes from an audit of 0.13.0. No setting, table or config key changes.
   every page dir down to its last copy, a page query. It now asks the default about the page's
   first level dir alone (`StaticPagesWiper::defaultProtects()`), with the same answer; a dir
   holding a hand-made file still gets no copy. A saved list is read as before.
+- **An upgrade from an older version whose adoption of unrecorded files died was never retried.**
+  The migration stored the new config, `configVersion` with it, before it recorded the static
+  files nothing had recorded; a time limit or a failed query there left those files out of the
+  index for good. The config is now stored once the adoption is done, and a run that dies is
+  started over by the next admin request.
 
 ## 0.13.0 (2026-11-24)
 
