@@ -1912,7 +1912,7 @@ if(count($texts) >= 2) {
 	echo "skip the two field save check: template {$tpl->name} has fewer than two text fields\n";
 }
 
-//the hidden page rule, unchanged
+//the hidden page rule: p: and the u: tags of finds that can return an unpublished page (0.13.2)
 $CU = $mk($P, 'cu', 'CU');
 $CU->of(false);
 $CU->addStatus(Page::statusUnpublished);
@@ -1920,7 +1920,11 @@ $pages->save($CU);
 $sp->drain();
 $r = saveListed($sp, $CU->id, array());
 $tags = queuedTagsOf($r['rows']);
-check('an unpublished page saved without a structural change queues p:<id> only', $tags === array("p:{$CU->id}"), implode(',', $tags));
+$cuWant = array_merge(array("p:{$CU->id}"), array_map(fn($t) => "u:$t", $sp->index()->listingTags($pages->get($CU->id))));
+sort($cuWant);
+$cuGot = $tags;
+sort($cuGot);
+check('an unpublished page saved without a structural change queues p:<id> and u:<each listing tag> only', $cuGot === array_values(array_unique($cuWant)), implode(',', $tags));
 $sp->drain();
 
 //Pages::added: core hands saved() whatever a new page tracked, here sort, created_users_id
@@ -4594,6 +4598,63 @@ $sp->index()->dropIndexRows(array(md5("$Pdir/index.html")));
 @unlink("$tmpRoot$Pdir/index.html");
 check('a find by name (narrowFinds off and on): recorded as any or */n:name, and a page created elsewhere with that name deletes the file', $nmSeen === array_fill(0, 2, array('written' => true, 'tag' => true, 'removed' => true)), json_encode($nmSeen));
 
+//a find that can return an unpublished page also records u:<scope>, and a save of an
+//unpublished page queues u:<its listing tags>: a draft edited into such a find deletes the file,
+//one edited outside every such find deletes nothing but its own (0.13.2)
+$drName = 'sp-dr-' . getmypid();
+$drPage = $mk($P, $drName, 'DR');
+$drPage->addStatus(Page::statusUnpublished);
+$pages->save($drPage);
+$sp->drain();
+$drRel = "$Pdir/index.html";
+$drSeen = array();
+$drRuns = array(
+	'include=all' => fn() => $pages->find("parent={$P->id}, include=all"),
+	'get()' => fn() => $pages->get("parent={$P->id}, sort=-created"),
+	'a status selector' => fn() => $pages->find("parent={$P->id}, status<" . Page::statusTrash),
+	'a plain find' => fn() => $pages->find("parent={$P->id}"),
+);
+foreach(array(0, 1) as $drNarrow) foreach($drRuns as $drLabel => $drFind) {
+	$sp->set('narrowFinds', $drNarrow);
+	$sp->index()->dropIndexRows(array(md5($drRel)));
+	@unlink("$tmpRoot$drRel");
+	$sp->index()->collect(true);
+	$wire->pages->uncacheAll();
+	$drP = $pages->get($P->id);
+	$wire->wire('page', $drP);
+	$drFind();
+	$sp->queue()->startGen();
+	$sp->cachePage(new HookEvent(array('object' => $drP, 'method' => 'render', 'return' => '<html><body>drafts</body></html>')));
+	$sp->index()->collect(false);
+	$drTags = tagsOf($sp, $drRel);
+	$drWritten = is_file("$tmpRoot$drRel");
+	$wire->pages->uncacheAll();
+	$drEdit = $pages->get($drPage->id);
+	$drEdit->of(false);
+	$drEdit->title = 'DR ' . $drNarrow . ' ' . $drLabel;
+	$pages->save($drEdit);
+	$sp->drain();
+	$drSeen["$drNarrow $drLabel"] = array($drWritten, in_array("u:par:{$P->id}", $drTags, true), !is_file("$tmpRoot$drRel"));
+}
+$sp->set('narrowFinds', 0);
+$sp->index()->dropIndexRows(array(md5($drRel)));
+@unlink("$tmpRoot$drRel");
+$drWant = array();
+foreach(array(0, 1) as $drNarrow) foreach($drRuns as $drLabel => $drFind) $drWant["$drNarrow $drLabel"] = $drLabel === 'a plain find' ? array(true, false, false) : array(true, true, true);
+check('a find that can return an unpublished page (include=all, get(), a status selector) records u:par:, and an edit of a draft below that parent deletes the file; a plain find keeps it (narrowFinds off and on)', $drSeen === $drWant, json_encode($drSeen));
+$wire->pages->uncacheAll();
+$sp->queue()->forgetQueued();
+$drQ0 = (int) $database->query('SELECT COALESCE(MAX(id), 0) FROM `' . StaticPages::tableQueue . '`')->fetchColumn();
+$drEdit = $pages->get($drPage->id);
+$drEdit->of(false);
+$drEdit->title = 'DR queued';
+$pages->save($drEdit);
+$drRows = $database->query('SELECT tags FROM `' . StaticPages::tableQueue . '` WHERE id > ' . $drQ0)->fetchAll(\PDO::FETCH_ASSOC);
+$drQueued = queuedTagsOf($drRows);
+$sp->drain();
+check('a save of an unpublished page queues p: and u:<scope> for its template, parent, ancestors and any, nothing a plain find records', in_array("p:{$drPage->id}", $drQueued, true) && in_array("u:par:{$P->id}", $drQueued, true) && in_array("u:t:{$drPage->template->id}", $drQueued, true) && in_array('u:any', $drQueued, true) && in_array("u:tree:{$P->id}", $drQueued, true) && !in_array("par:{$P->id}", $drQueued, true) && !in_array('any', $drQueued, true), json_encode($drQueued));
+$pages->delete($drPage, true);
+$sp->drain();
 $nrPageField = $nrPageTable = $nrRepeater = null;
 foreach($wire->fields as $f) {
 	if(!preg_match('/^[a-z_][a-z0-9_]*$/i', $f->name)) continue;

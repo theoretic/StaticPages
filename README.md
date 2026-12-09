@@ -42,7 +42,10 @@ A save of a page then deletes:
   the fields they use* checked, only a find that filters or sorts on what the save changed;
 - for a rename or a move, the files of every descendant too, their urls changed.
 
-An unpublished page that stays unpublished is shown nowhere, so editing a draft deletes nothing.
+An unpublished page that stays unpublished is shown nowhere but by a find that can return
+unpublished pages: `include=all`, `include=unpublished` or `include=trash`, a `status` selector,
+and `$pages->get()` (core finds it with every page included). Editing a draft deletes the files of
+such finds below its parent, ancestors or template, and of such finds with no limit; nothing else.
 A save that changes nothing deletes nothing.
 
 Everything is deleted when:
@@ -141,6 +144,7 @@ file carrying one of them, and every file tagged `*`.
 | `*` | had more than 5000 tags, or the file was adopted, or a delete of it failed | never: every drain takes these files |
 | `<scope>/<what>` | ran a find, with *Narrow finds* checked: its scope and each thing it filters or sorts on | every scope of the page times every what of the save |
 | `x:<what>` | ran a find, with *Narrow finds* checked, reaching other pages through a subfield (`author.name`) | every what of the save but `m` |
+| `u:<scope>` | ran a find that can return an unpublished or trashed page (see above), next to its other tags; scope `t:`, `par:`, `tree:` or `any`, whatever *Narrow finds* says | `u:` and each listing tag, for an unpublished or trashed page that stays so (0.13.2) |
 | `e:<time>` | is to expire, see *Expiry* | never: `expire()` takes these files |
 
 A save queues the listing tags (`t:`, `par:`, `tree:`, `any`) and the `<scope>/<what>` tags for

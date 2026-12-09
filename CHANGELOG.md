@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.2 (unreleased)
+
+The medium findings of the 0.13.0 audit. No setting, table or config key changes.
+
+### Fixed
+- **An edit of an unpublished page left files stale that could show it.** A save of a draft
+  queued only its own `p:` tag, on the grounds that no guest find returns it. But `$pages->get()`
+  finds with every page included, and so does a find with `include=all`, `include=unpublished`,
+  `include=trash` or a `status` selector: `$pages->get("parent=/news/, sort=-date")` returns a
+  draft whose date is edited to the newest. Such a find now records `u:<scope>` next to its own
+  tags (`u:par:<id>`, `u:t:<id>`, `u:tree:<id>`, `u:any`), and a draft's save queues `u:` and its
+  listing tags: the files of those finds go, every other file stays. Files recorded before the
+  update carry no `u:` tag until their next render.
+
 ## 0.13.1 (2026-12-09)
 
 Fixes from an audit of 0.13.0. No setting, table or config key changes.

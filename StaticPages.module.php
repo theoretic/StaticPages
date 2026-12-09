@@ -400,7 +400,8 @@ class StaticPages extends WireData implements Module, ConfigurableModule {
 	}
 
 	public function hookFound($event) {
-		$this->index()->pagesFound( $event->arguments(0) );
+		$arguments = $event->arguments();
+		$this->index()->pagesFound( $arguments[0], isset($arguments[1]) && is_array($arguments[1]) ? $arguments[1] : array() );
 	}
 
 	public function hookSaved($event) {

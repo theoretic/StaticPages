@@ -71,7 +71,9 @@ read it). PW core: `D:/install/processwire/wire` (3.0.274); read it instead of g
 - Tags are on-disk format (`static_pages_tags`, `VARCHAR(40)`): the legacy `p:`, `t:`, `par:`,
   `tree:`, `any`, `*` keep their meaning and every save still queues them. Composite tags
   `<scope>/<what>` (scope `t:`, `par:`, `tree:`, `*`; what `f:<field id>`, `n:<name>`, `s`, `m`)
-  and `x:<what>` are queued by every save, recorded only with `narrowFinds` on; `whatTag()` names
+  and `x:<what>` are queued by every save, recorded only with `narrowFinds` on; `u:<t:, par:, tree:
+  or any tag>` is recorded next to a find's own tags by a find that can return an unpublished page,
+  queued by a save of an unpublished or trashed page (with `p:`); `whatTag()` names
   both sides, `n:` names at most 22 characters so `tree:4294967295/n:<22>` fits 40. `e:<10 digit
   unix time>` is an expiry time, never queued by a save, taken by `expire()` only.
 - Every delete goes through the static file name check, the protected dir check and

@@ -30,6 +30,10 @@ Composite tags, emitted by a save next to those, for finds recorded by what they
                   s (created, deleted, trashed, restored, status, parent or template changed),
                   m (every save)
   x:<what>        something about a page a find reaches through a subfield (never x:m)
+  u:<scope>       scope t:<id>, par:<id>, tree:<id> or any: for a find that can return an
+                  unpublished or trashed page (include=all, unpublished or trash, a status
+                  selector, $pages->get()), next to its own tags. A save of a page nobody sees
+                  queues p: and these alone, see invalidatePage()
 whatTag() names a change or a selector field the same way on both sides; every composite tag
 fits the 40 characters of the tag column, whatever the page or field id.
 
@@ -56,7 +60,7 @@ class StaticPagesIndex extends Wire {
 	//null until first needed, then true or false for the rest of the request
 	protected $tablesReady = null;
 
-	//the finds of this request, array(Selectors, count) each, turned into tags only when a
+	//the finds of this request, array(Selectors, count, can return unpublished pages) each, turned into tags only when a
 	//file is recorded: see pagesFound() and findTags()
 	protected $finds = array();
 
@@ -104,7 +108,7 @@ class StaticPagesIndex extends Wire {
 		if( $id ) $this->deps["p:$id"] = true;
 	}
 
-	public function pagesFound($items){
+	public function pagesFound($items, array $details = array()){
 		//a find tells which pages a render showed, and through its selector which pages it would
 		//show once they exist: a post added later belongs in the listing that searched for posts
 		if( !$this->collecting || $this->resolving ) return;
@@ -122,7 +126,26 @@ class StaticPagesIndex extends Wire {
 			$this->finds = array();
 			return;
 		}
-		$this->finds[] = array( $items->getSelectors(), $items->count() );
+		$this->finds[] = array( $items->getSelectors(), $items->count(), $this->findsHidden( $items->getSelectors(), $details ) );
+	}
+
+	public function findsHidden($selectors, array $details = array()){
+		//whether a find can return an unpublished or trashed page: $pages->get() finds with
+		//findAll, include=all, unpublished or trash, a status selector of any kind. Not
+		//include=hidden: a page with the hidden status is listed by every save of it anyway
+		$options = isset($details['options']) && is_array($details['options']) ? $details['options'] : array();
+		foreach( array('findAll', 'findUnpublished', 'findTrash') as $key ) if( !empty($options[$key]) ) return true;
+		if( !$selectors instanceof Selectors ) return true;
+		foreach( $selectors as $selector ){
+			if( !$selector instanceof Selector ) continue;
+			foreach( $selector->fields() as $field ){
+				$field = strtolower( (string) $field );
+				if( $field === 'status' ) return true;
+				if( $field !== 'include' ) continue;
+				foreach( $selector->values(true) as $value ) if( in_array( strtolower( (string) $value ), array('all', 'unpublished', 'trash'), true ) ) return true;
+			}
+		}
+		return false;
 	}
 
 	public function findTags($page = null){
@@ -140,6 +163,16 @@ class StaticPagesIndex extends Wire {
 					$found = array('any');
 				}
 				foreach( $found as $tag ) $tags[$tag] = true;
+				//by its scope alone, whatever Narrow finds says: a draft's save queues no composite
+				if( !empty($find[2]) ){
+					try {
+						$scopes = $this->scopeTags( $find[0], $find[1] );
+					}
+					catch( \Throwable $e ){
+						$scopes = array('any');
+					}
+					foreach( $scopes as $tag ) $tags["u:$tag"] = true;
+				}
 				if( $logged === null || !in_array('any', $found, true) ) continue;
 				$selector = $find[0] === null ? '' : (string) $find[0];
 				if( isset($logged[$selector]) ) continue;
@@ -564,7 +597,8 @@ class StaticPagesIndex extends Wire {
 		$tags = array("p:{$page->id}");
 
 		//a page nobody could see before the save and nobody sees after it is in no find result
-		//a guest render ran: an unpublished draft is edited for free. A system template (users,
+		//a guest render ran, but for a find that can return it (u:, $pages->get() among them):
+		//an unpublished draft costs the files of such finds alone. A system template (users,
 		//roles, the admin) is listed by nothing a guest sees
 		$structural = array_intersect( $changes, array('status', 'parent', 'parent_id', 'template', 'templates_id', 'sort') );
 		$hidden = $page->isUnpublished() || $page->isTrash();
@@ -579,6 +613,8 @@ class StaticPagesIndex extends Wire {
 
 		//a find reaching this page through a subfield, of any page: a user page as well
 		if( $listed ) $tags = array_merge( $tags, $this->foreignTags($whats) );
+
+		if( $hidden && !$system ) foreach( $this->listingTags($page) as $tag ) $tags[] = "u:$tag";
 
 		//a new name or parent changes the url of every descendant, and whatever links to one of
 		//them loaded it
